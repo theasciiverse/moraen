@@ -2244,7 +2244,7 @@ dependencies = [
 
 [[package]]
 name = "moraen"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "data-encoding",
  "env_logger",

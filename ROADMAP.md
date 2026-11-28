@@ -1,9 +1,10 @@
 # Roadmap
 
-Moraen is at 0.7.0 (2026-11-28): the engine is complete, three worlds are
+Moraen is at 0.8.0 (2026-11-28): the engine is complete, three worlds are
 playable (the Moraine, the Fens, the Rune Engine), with sound, music, title
 and results screens; it plays other people's cave files and has a cave
-editor. Two players and the play-through remain.
+editor; two can dig together in one cave or race each other over the
+network. The play-through remains.
 1.0.0 is when everything below is in.
 
 ## 0.4.0: built
