@@ -20,6 +20,7 @@ mod glyph;
 mod input;
 mod music;
 mod pixel;
+mod save;
 
 use audio::{Audio, Sfx};
 use cave::Cave;
@@ -98,8 +99,30 @@ enum State {
     Playing,
     /// Leftover seconds counting into the score.
     Bonus,
+    /// The cave's results, for a number of frames (a press goes on).
+    Cleared(u32),
     GameOver,
 }
+
+/// Frames the results of a cleared cave stay up.
+const CLEARED_FRAMES: u32 = 180;
+
+/// The title screen's little cave: the hero idling at the inbox, a firefly
+/// circling in its brick pen, a sleeping troll blinking on a ledge.
+const TITLE_CAVE: &str = "name: title
+value: 1 2
+quota: 99 99 99 99 99
+time: 999 999 999 999 999
+seed: 0 0 0 0 0
+trolls: 0
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWW
+W   d  wwwwww   r     XW
+W P::  w f  w  rrr  t  W
+W::: ::wwwwww:::::::::mW
+W::::::::::::::::d:::::W
+WWWWWWWWWWWWWWWWWWWWWWWW
+";
 
 /// Frames a cave's name card stays up (a press skips it).
 const CARD_FRAMES: u32 = 110;
@@ -134,6 +157,13 @@ struct Session {
     toast: Option<(String, u32)>,
     /// Effects asked for since the frame loop last played them.
     sounds: Vec<Sfx>,
+    /// The best score kept between runs, and whether this game beat it.
+    best: u32,
+    new_best: bool,
+    /// Caves cleared this game.
+    cleared: u32,
+    /// The title screen's little cave, and its tick clock.
+    title: Option<(World, f32)>,
 }
 
 impl Session {
@@ -142,6 +172,7 @@ impl Session {
         let mut s = Session::new(0, level, seed());
         s.state = State::Menu;
         s.menu_level = level;
+        s.title = cave::parse(TITLE_CAVE).ok().map(|c| (World::new(&c, 1, seed()), 0.0));
         s
     }
 
@@ -173,6 +204,10 @@ impl Session {
             acc_ms: 0.0,
             toast: None,
             sounds: Vec::new(),
+            best: save::best(),
+            new_best: false,
+            cleared: 0,
+            title: None,
         };
         s.start(seed);
         s.state = State::Card(CARD_FRAMES);
@@ -273,8 +308,9 @@ impl Session {
             self.score_changed();
             return;
         }
-        info!("cave {} done, on to the next", self.index + 1);
-        self.enter(self.index + 1);
+        info!("cave {} done: score {}", self.index + 1, self.score);
+        self.cleared += 1;
+        self.state = State::Cleared(CLEARED_FRAMES);
     }
 
     /// A press after dying or running out of time. Failing an intermission costs
@@ -288,6 +324,8 @@ impl Session {
         if self.lives == 0 {
             self.state = State::GameOver;
             self.sounds.push(Sfx::GameOver);
+            self.new_best = save::offer_best(self.score);
+            self.best = self.best.max(self.score);
             info!("game over, score {}", self.score);
         } else {
             info!("retry, {} lives left", self.lives);
@@ -311,7 +349,20 @@ impl Session {
                 }
                 return;
             }
-            State::Menu => return self.menu_input(input),
+            State::Menu => {
+                self.title_tick(dt);
+                return self.menu_input(input);
+            }
+            State::Cleared(n) => {
+                if n == 0 || pressed {
+                    input.take_menu();
+                    info!("on to the next cave");
+                    self.enter(self.index + 1);
+                } else {
+                    self.state = State::Cleared(n - 1);
+                }
+                return;
+            }
             State::Card(n) => {
                 if n == 0 || pressed {
                     input.take_menu();
@@ -346,6 +397,21 @@ impl Session {
         }
     }
 
+    /// Run the title screen's little cave in real time; start it again when
+    /// its clock runs out.
+    fn title_tick(&mut self, dt: Duration) {
+        let Some((w, acc)) = &mut self.title else { return };
+        *acc += dt.as_secs_f32() * 1000.0;
+        *acc = acc.min(w.tick_ms as f32 * 2.0);
+        while *acc >= w.tick_ms as f32 {
+            *acc -= w.tick_ms as f32;
+            w.tick(Cmd::default());
+        }
+        if !matches!(w.phase, Phase::Hatching | Phase::Playing) {
+            self.title = cave::parse(TITLE_CAVE).ok().map(|c| (World::new(&c, 1, seed()), 0.0));
+        }
+    }
+
     /// Back to the start menu, keeping the graphics settings and the last choices.
     fn to_menu(&mut self) {
         let (gfx, zoom, start, level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
@@ -375,29 +441,78 @@ impl Session {
         }
     }
 
-    fn draw_menu(&self, area: Rect, buf: &mut Buffer) {
+    /// The title screen: the name in big stone letters, the little cave under
+    /// it, where to start and at which level, and the best score.
+    fn draw_menu(&mut self, area: Rect, buf: &mut Buffer) {
+        self.frames += 1;
         let amber = Style::new().fg(AMBER).add_modifier(Modifier::BOLD);
         let green = Style::new().fg(GREEN);
         let dim = Style::new().fg(DIM);
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
-        let top = area.y + area.height.saturating_sub(16) / 2;
-        let line = |buf: &mut Buffer, dy: u16, s: &str, st: Style| {
-            if top + dy < area.y + area.height {
-                buf.set_string(mid(s), top + dy, s, st);
+        let bottom = area.y + area.height;
+        // the menu needs 11 rows; the logo and the little cave take what is left
+        let menu_rows = 12u16;
+        // and the tag line under the logo takes two
+        let spare = area.height.saturating_sub(menu_rows + 3);
+        let scale = (1..=4).rev().find(|&k| font::width("MORAEN", k) + 4 <= area.width as i32 && (font::H * k + k + 1) / 2 + 2 <= spare as i32).unwrap_or(0);
+        let mut y = area.y + 1;
+        if scale > 0 {
+            let w = font::width("MORAEN", scale);
+            let mut sheet = font::Sheet::new(w + scale, font::H * scale + scale);
+            let f = self.frames;
+            // a drop shadow, then the letters in stone, light at the top and
+            // darker toward the bottom, with gems glinting in them now and then
+            sheet.text(scale, scale, "MORAEN", scale, |_, _| [30, 26, 22]);
+            let h = (font::H * scale) as f32;
+            sheet.text(0, 0, "MORAEN", scale, |px, py| {
+                let k = py as f32 / h;
+                let base = [(200.0 - 110.0 * k) as u8, (190.0 - 112.0 * k) as u8, (170.0 - 110.0 * k) as u8];
+                let n = (px as u64 * 7919 + py as u64 * 104_729 + f / 6) % 211;
+                if n == 0 { [120, 240, 255] } else { base }
+            });
+            sheet.blit(mid(&" ".repeat((w + scale) as usize)), y, area, buf);
+            y += ((font::H * scale + scale + 1) / 2) as u16 + 1;
+        } else {
+            buf.set_string(mid("M O R A E N"), y, "M O R A E N", amber);
+            y += 2;
+        }
+        let tag = "the ice is gone; the trolls are stirring";
+        if y < bottom {
+            buf.set_string(mid(tag), y, tag, dim);
+        }
+        y += 2;
+        // the little cave, when there is room for it in pixels
+        let left = bottom.saturating_sub(y + menu_rows);
+        if let Some((w, _)) = &self.title {
+            let zoom = [6, 4].into_iter().map(Zoom).find(|z| {
+                let (cw, ch) = z.cells();
+                w.w * cw + 2 <= area.width as usize && w.h * ch + 1 <= left as usize
+            });
+            if let Some(z) = zoom {
+                let (cw, ch) = z.cells();
+                let r = Rect::new(area.x + (area.width - (w.w * cw) as u16) / 2, y, (w.w * cw) as u16, (w.h * ch) as u16);
+                pixel::draw(w, z, (0, 0), r, None, self.frames, buf);
+                y += r.height + 1;
+            }
+        }
+        let line = |buf: &mut Buffer, y: u16, s: &str, st: Style| {
+            if y < bottom {
+                buf.set_string(mid(s), y, s, st);
             }
         };
-        line(buf, 0, "M O R A E N", amber);
-        line(buf, 2, "dig the till, gather the gems, get out", dim);
-        line(buf, 4, "START AT", dim);
+        line(buf, y, "START AT", dim);
         for (k, &i) in cave::STARTS.iter().enumerate() {
             let c = cave::load(i);
             let sel = k == self.menu_start;
             let s = format!("{} {:<8} {:<12}{}", if sel { ">" } else { " " }, cave::label(i), c.name.to_uppercase(), if sel { "<" } else { " " });
-            line(buf, 5 + k as u16, &s, if sel { amber } else { green });
+            line(buf, y + 1 + k as u16, &s, if sel { amber } else { green });
         }
-        line(buf, 10, &format!("LEVEL  < {} >", self.menu_level), amber);
-        line(buf, 13, "up/down where   left/right level   Space or Enter to dig", dim);
-        line(buf, 14, "G graphics   Esc quit", dim);
+        line(buf, y + 7, &format!("LEVEL  < {} >", self.menu_level), amber);
+        if self.best > 0 {
+            line(buf, y + 8, &format!("BEST {:06}", self.best), green);
+        }
+        line(buf, y + 10, "up/down where   left/right level   Space or Enter to dig", dim);
+        line(buf, y + 11, "G graphics   M sound   N music   Esc quit", dim);
     }
 
     fn draw_card(&self, area: Rect, buf: &mut Buffer) {
@@ -503,17 +618,100 @@ impl Session {
         // the message line, below
         let msg_y = y0 + view_h as u16;
         let msg: Option<(String, Style)> = match (self.state, w.phase) {
-            (State::GameOver, _) => Some((format!("GAME OVER  score {}   press any key", self.score), amber)),
-            (State::Bonus, _) => Some(("CAVE CLEARED".into(), amber)),
+            (State::GameOver | State::Cleared(_), _) => Some(("press any key".into(), amber)),
+            (State::Bonus, _) => Some(("".into(), amber)),
             _ if self.paused => Some(("PAUSED  P to go on".into(), amber)),
             (_, Phase::TimeUp) => Some(("OUT OF TIME   press any key".into(), amber)),
             (_, Phase::Dead) if w.can_retry() => Some(("press any key".into(), amber)),
             _ => self.toast.as_ref().map(|(t, _)| (t.clone(), amber)),
         };
-        let line = msg.unwrap_or_else(|| ("arrows/WASD dig   Shift+dir or Space snap   G graphics   +/- zoom   M sound   N music   P pause   Esc quit".into(), dim));
+        let line = msg.unwrap_or_else(|| ("arrows dig  Shift+dir snap  G graphics  +/- zoom  M sound  N music  P pause  Esc".into(), dim));
         let lx = x0 + cave_area.width.saturating_sub(line.0.chars().count() as u16) / 2;
         if msg_y < area.y + area.height {
             buf.set_string(lx.max(area.x), msg_y, &line.0, line.1);
+        }
+        if matches!(self.state, State::Bonus | State::Cleared(_) | State::GameOver) {
+            self.draw_results(area, buf);
+        }
+    }
+
+    /// The results over the cave: a cleared cave's gems, time and score as the
+    /// time counts in, or the end of the game with the best score.
+    fn draw_results(&self, area: Rect, buf: &mut Buffer) {
+        let w = &self.world;
+        let (title, lines): (&str, Vec<(String, Color)>) = if self.state == State::GameOver {
+            let mut l = vec![(format!("SCORE      {:06}", self.score), GREEN)];
+            if self.new_best {
+                l.push(("NEW BEST!".into(), AMBER));
+            } else if self.best > 0 {
+                l.push((format!("BEST       {:06}", self.best), DIM));
+            }
+            l.push((format!("CAVES CLEARED  {:>3}", self.cleared), GREEN));
+            l.push((format!("LEVEL            {}", self.level), DIM));
+            ("GAME OVER", l)
+        } else {
+            let extra = w.diamonds.saturating_sub(w.quota);
+            let mut l = vec![(format!("GEMS        {:>2} of {:>2}", w.diamonds, w.quota), Color::Rgb(90, 230, 255))];
+            if extra > 0 {
+                l.push((format!("EXTRA GEMS        {:>2}", extra), Color::Rgb(90, 230, 255)));
+            }
+            l.push((format!("TIME LEFT        {:>3}", w.time_left), if self.state == State::Bonus { AMBER } else { DIM }));
+            l.push((format!("SCORE         {:06}", self.score), GREEN));
+            if self.state != State::Bonus {
+                let next = (self.index + 1) % cave::FILES.len();
+                l.push((format!("NEXT  {}  {}", cave::label(next), cave::load(next).name.to_uppercase()), DIM));
+            }
+            (if self.cave.intermission { "WELL DONE" } else { "CLEARED" }, l)
+        };
+        let text_w = lines.iter().map(|(t, _)| t.chars().count()).max().unwrap_or(0) as u16;
+        // the title in pixel letters, twice their size on a big screen
+        let tscale = if area.width >= 140 && area.height >= lines.len() as u16 + 13 { 2 } else { 1 };
+        let big = font::width(title, tscale) as u16 + 6 <= area.width && area.height >= lines.len() as u16 + 9;
+        let inner_w = text_w.max(if big { font::width(title, tscale) as u16 } else { title.len() as u16 });
+        let title_h = if big { (font::H * tscale + 1) as u16 / 2 } else { 1 };
+        let (pw, ph) = (inner_w + 6, title_h + lines.len() as u16 + 4);
+        if pw > area.width || ph > area.height {
+            return;
+        }
+        let px = area.x + (area.width - pw) / 2;
+        let py = area.y + (area.height - ph) / 2;
+        let bg = Color::Rgb(16, 14, 22);
+        let frame = Style::new().fg(Color::Rgb(150, 110, 30)).bg(bg);
+        for yy in py..py + ph {
+            for xx in px..px + pw {
+                let edge_x = xx == px || xx == px + pw - 1;
+                let edge_y = yy == py || yy == py + ph - 1;
+                let ch = match (edge_x, edge_y) {
+                    (true, true) => {
+                        if yy == py {
+                            if xx == px { "┌" } else { "┐" }
+                        } else if xx == px {
+                            "└"
+                        } else {
+                            "┘"
+                        }
+                    }
+                    (true, false) => "│",
+                    (false, true) => "─",
+                    _ => " ",
+                };
+                buf[(xx, yy)].reset();
+                buf[(xx, yy)].set_symbol(ch).set_style(frame);
+            }
+        }
+        let mut y = py + 2;
+        if big {
+            let tw = font::width(title, tscale);
+            let mut sheet = font::Sheet::new(tw, font::H * tscale);
+            sheet.text(0, 0, title, tscale, |_, py| if py < 2 * tscale { [255, 214, 100] } else { [255, 160, 0] });
+            sheet.blit(px + (pw - tw as u16) / 2, y, area, buf);
+        } else {
+            buf.set_string(px + (pw - title.len() as u16) / 2, y, title, Style::new().fg(AMBER).bg(bg).add_modifier(Modifier::BOLD));
+        }
+        y += title_h + 1;
+        for (t, c) in &lines {
+            buf.set_string(px + (pw - text_w) / 2, y, t, Style::new().fg(*c).bg(bg));
+            y += 1;
         }
     }
 
@@ -669,7 +867,7 @@ impl Session {
         let mode = match self.state {
             State::Menu => music::Mode::Title,
             State::Card(_) | State::Playing => music::Mode::Cave,
-            State::Bonus => music::Mode::Cleared,
+            State::Bonus | State::Cleared(_) => music::Mode::Cleared,
             State::GameOver => music::Mode::GameOver,
         };
         let live = self.state == State::Playing && w.phase == Phase::Playing;
@@ -892,6 +1090,57 @@ mod tests {
         let mut s = Session::new(last, 5, 1);
         s.enter(last + 1);
         assert_eq!(s.level, 5, "five stays five");
+    }
+
+    #[test]
+    fn a_cleared_cave_counts_its_time_shows_its_results_and_goes_on() {
+        let mut s = Session::new(0, 1, 1);
+        s.state = State::Bonus;
+        s.world.time_left = 3;
+        let before = s.score;
+        for _ in 0..4 {
+            s.bonus();
+        }
+        assert_eq!(s.score, before + 3, "a point a second at level 1");
+        assert!(matches!(s.state, State::Cleared(_)));
+        assert_eq!(s.cleared, 1);
+        let mut input = Input::new(false);
+        input.pressed = true;
+        s.frame(Duration::from_millis(16), &mut input);
+        assert_eq!(s.index, 1);
+        assert!(matches!(s.state, State::Card(_)));
+    }
+
+    fn screen(s: &mut Session, w: u16, h: u16) -> String {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        s.draw(area, &mut buf);
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect()
+    }
+
+    #[test]
+    fn the_results_show_over_the_cave_at_any_size() {
+        for (w, h) in [(80, 24), (200, 60)] {
+            let mut s = Session::new(0, 1, 1);
+            s.world.diamonds = 13;
+            s.state = State::Cleared(10);
+            let text = screen(&mut s, w, h);
+            assert!(text.contains("GEMS        13 of 10"), "{text}");
+            assert!(text.contains("EXTRA GEMS"), "{text}");
+            assert!(text.contains("NEXT  CAVE 2  ERRATIC"), "{text}");
+            s.state = State::GameOver;
+            s.new_best = true;
+            let text = screen(&mut s, w, h);
+            assert!(text.contains("NEW BEST!"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_title_fits_a_classic_terminal() {
+        let mut s = Session::menu(1);
+        let text = screen(&mut s, 80, 24);
+        assert!(text.contains("CAVE 17  TALUS"), "{text}");
+        assert!(text.contains("Esc quit"), "{text}");
     }
 
     #[test]
