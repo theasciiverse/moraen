@@ -433,6 +433,53 @@ fn amoeba(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, tx: usize, ty: usiz
     }
 }
 
+/// Frost wall: packed rime ice, pale blue with white crystal streaks, fixed per tile.
+fn frost(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, tx: usize, ty: usize) {
+    for v in 0..a {
+        for u in 0..a {
+            let h = hash(u + tx as i32 * a, v + ty as i32 * a, 7) % 12;
+            // diagonal crystal streaks and a lit top edge
+            let streak = (u + v + (tx as i32 * 3 + ty as i32 * 5)) % (a / 2).max(2) == 0;
+            let c = if v == 0 {
+                [230, 248, 255]
+            } else if streak || h == 0 {
+                [205, 235, 250]
+            } else if h < 4 {
+                [120, 170, 205]
+            } else if v == a - 1 {
+                [70, 110, 150]
+            } else {
+                [150, 195, 225]
+            };
+            cv.block(x0 + u * k, y0 + v * k, k, c);
+        }
+    }
+}
+
+/// Mire: dark bog water with a sheen and a bubble rising now and then.
+#[allow(clippy::too_many_arguments)]
+fn mire(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, tx: usize, ty: usize, t: u64) {
+    for v in 0..a {
+        for u in 0..a {
+            let h = hash(u + tx as i32 * a, v + ty as i32 * a, t / 12) % 16;
+            let c = match h {
+                0 => [120, 130, 70],
+                1..=3 => [70, 62, 34],
+                4..=9 => [52, 46, 26],
+                _ => [40, 35, 20],
+            };
+            cv.block(x0 + u * k, y0 + v * k, k, c);
+        }
+    }
+    // a bubble, rising through the tile over a few frames
+    let b = hash(tx as i32, ty as i32, t / 40) % 5;
+    if b == 0 {
+        let rise = ((t / 6) % a as u64) as i32;
+        let bx = (hash(tx as i32, ty as i32, 3) % a.max(1) as u32) as i32;
+        cv.block(x0 + bx * k, y0 + (a - 1 - rise) * k, k, [170, 180, 110]);
+    }
+}
+
 /// A blast cell: white-hot, then fire, then embers; or a cold flash that sets into
 /// a diamond.
 #[allow(clippy::too_many_arguments)]
@@ -543,6 +590,8 @@ pub fn draw(world: &World, zoom: Zoom, cam: (i32, i32), area: Rect, covered: Opt
                 }
                 El::OutboxOpen => door(&mut cv, x0, y0, a, k, t % 2 == 0),
                 El::Blast { stage, diamonds, rubble } => blast(&mut cv, x0, y0, a, k, tx, ty, stage, diamonds, rubble, t),
+                El::Frost(_) => frost(&mut cv, x0, y0, a, k, tx, ty),
+                El::Mire => mire(&mut cv, x0, y0, a, k, tx, ty, frame),
             }
         }
     }

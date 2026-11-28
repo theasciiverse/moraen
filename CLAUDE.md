@@ -298,7 +298,14 @@ vaults); the text files are what the game loads and can be edited by hand.
   our own text format to the state folder's `caves/` (file named from the cave's
   name), test-play, settings checked by the cave parser itself.
 
-**Elements beyond BD1**, own names and looks: slime and expanding wall (BD2), then
+**Elements beyond BD1**, own names and looks: slime and expanding wall (BD2; built
+2026-11-28 as **mire** and **frost wall**, working names for David to confirm: mire is
+dark bog water a resting stone or gem sinks through when there is space below, by a
+chance in 256 a tick, `mire:` in the cave file, 256 by default as GDash's 1.0; a frost
+wall is rime ice that grows a cell a tick into space, `x` across (left, else right:
+GDash's one-side rule, which settles that open question for now), `v` up or down, `e`
+every way; `s` is mire. Neither is rounded. Imported `SLIME` and the expanding walls
+map to them, `SlimePermeability` and `SlimePermeabilityC64` to the chance), then
 picks from the later games in the research note (section 3): keys and doors,
 conveyors, gravity switch, bombs, acid, and so on. Each world brings a few.
 
@@ -377,5 +384,7 @@ pad becoming its own player comes with co-op.
 - [ ] Vet the 25 public-domain Boulder levels before using any
 - [ ] Promote CAVEZ of PHEAR to the catalog
 - [ ] BD1 engine conflicts, picked for now (see Engine decisions), David to
-      confirm: amoeba timer start, hatching delay; still open: expanding-wall
-      growth per tick (comes with BD2 elements)
+      confirm: amoeba timer start, hatching delay, and the frost wall's growth
+      (one side a tick, GDash's rule, built 2026-11-28; BDCFF's spec grows both)
+- [ ] Names for the BD2 elements: mire (slime) and frost wall (expanding wall)
+      are working names

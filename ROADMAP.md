@@ -40,7 +40,10 @@ plan (2026-10-05) is still to build.
 
 ## 0.7.0: more worlds
 
-- [ ] Slime and expanding wall (BD2), and a world that brings them in
+- [x] Slime and expanding wall (BD2) in the engine, as mire and frost walls
+  (working names), in the editor and read from imported caves (2026-11-28;
+  over GDash's bundled `.bd` files, playable caves went from about 500 to 663)
+- [ ] A world that brings them in
 - [ ] Picks from the later games (keys and doors, conveyors, gravity switch,
   bombs, acid, ...), a few per world
 - [ ] The terminal worlds: a cave that scrolls up like output, glitch tiles,

@@ -18,7 +18,7 @@
 //! Imported caves are never written anywhere; they are read where they lie.
 
 use crate::cave::{Cave, Tile};
-use crate::engine::{C64Rng, Dir};
+use crate::engine::{C64Rng, Dir, Grow};
 use std::path::{Path, PathBuf};
 
 /// A set of caves read from one file or folder.
@@ -76,6 +76,10 @@ fn bd_element(name: &str) -> Option<E> {
         "BOULDER" | "BOULDERF" | "FALLING_BOULDER" => t(Tile::Boulder),
         "DIAMOND" | "DIAMONDF" | "FALLING_DIAMOND" => t(Tile::Diamond),
         "AMOEBA" => t(Tile::Amoeba),
+        "HEXPANDINGWALL" | "HEXPANDING_WALL" => t(Tile::Frost(Grow::Across)),
+        "VEXPANDINGWALL" => t(Tile::Frost(Grow::Upright)),
+        "EXPANDINGWALL" => t(Tile::Frost(Grow::All)),
+        "SLIME" => t(Tile::Mire),
         "INBOX" => t(Tile::Inbox),
         // a hidden exit shows itself only when it opens; ours is always seen
         "OUTBOX" | "HIDDENOUTBOX" | "PRE_OUTBOX" | "PREOUTBOX" => t(Tile::Exit),
@@ -106,12 +110,12 @@ fn bd_char(c: char) -> Option<E> {
         'B' => E::T(Tile::Butterfly(Dir::Right)),
         'c' => E::T(Tile::Butterfly(Dir::Down)),
         'E' => E::X("STEELWALLDESTRUCTABLE".into()),
-        'x' => E::X("HEXPANDINGWALL".into()),
-        'v' => E::X("VEXPANDINGWALL".into()),
-        'e' => E::X("EXPANDINGWALL".into()),
+        'x' => E::T(Tile::Frost(Grow::Across)),
+        'v' => E::T(Tile::Frost(Grow::Upright)),
+        'e' => E::T(Tile::Frost(Grow::All)),
+        's' => E::T(Tile::Mire),
         'G' => E::X("GRAVESTONE".into()),
         'F' => E::X("DUMMY".into()),
-        's' => E::X("SLIME".into()),
         'g' => E::X("GHOST".into()),
         _ => return None,
     })
@@ -134,6 +138,8 @@ struct Draft {
     extra: Option<u32>,
     magic: u32,
     amoeba: u32,
+    /// Mire's chance in 256 a tick (GDash: SlimePermeability, 1.0 always).
+    mire: u16,
     border: E,
     fill: E,
     random: Vec<(E, u8)>,
@@ -157,6 +163,7 @@ impl Draft {
             extra: None,
             magic: 999,
             amoeba: 999,
+            mire: 256,
             border: E::T(Tile::Steel),
             fill: E::T(Tile::Earth),
             random: Vec::new(),
@@ -205,6 +212,19 @@ impl Draft {
             }
             "magicwalltime" => self.magic = nums.first().map_or(self.magic, |&n| n.max(0) as u32),
             "amoebatime" => self.amoeba = nums.first().map_or(self.amoeba, |&n| n.max(0) as u32),
+            // a probability, 0 to 1 (GDash also writes it per level: the first is used)
+            "slimepermeability" => {
+                if let Some(p) = v.split_whitespace().next().and_then(|p| p.parse::<f32>().ok()) {
+                    self.mire = (p.clamp(0.0, 1.0) * 256.0).round() as u16;
+                }
+            }
+            // the 1980s' way: a stone passes when (random AND pattern) is 0,
+            // one chance in two for each bit set
+            "slimepermeabilityc64" => {
+                if let Some(&n) = nums.first() {
+                    self.mire = (256u32 >> (n as u8).count_ones()) as u16;
+                }
+            }
             "initialborder" => {
                 if let Some(e) = bd_element(v) {
                     self.border = e;
@@ -556,6 +576,7 @@ pub fn bdcff(text: &str, source: &Path) -> Result<Set, String> {
         d.extra = defaults.extra;
         d.magic = defaults.magic;
         d.amoeba = defaults.amoeba;
+        d.mire = defaults.mire;
         d.border = defaults.border.clone();
         d.fill = defaults.fill.clone();
         (d.w, d.h, d.visible) = (defaults.w, defaults.h, defaults.visible);
@@ -703,6 +724,7 @@ fn finish(d: &Draft, map: &[String], codes: &[(char, E)], objs: &[(Obj, [bool; 5
         magic_secs: d.magic,
         amoeba_secs: d.amoeba,
         troll_secs: crate::engine::TROLL_SECS,
+        mire: d.mire,
         intermission: d.intermission,
         w,
         h,
@@ -907,6 +929,7 @@ pub fn rnd_level(bytes: &[u8], fallback_name: &str) -> Result<Cave, String> {
         magic_secs: 20,
         amoeba_secs: 60,
         troll_secs: crate::engine::TROLL_SECS,
+        mire: 256,
         intermission: false,
         w,
         h,
@@ -1143,11 +1166,14 @@ Add=0 1 WALL BOULDER
 
     #[test]
     fn caves_with_elements_we_lack_are_listed_with_the_reason() {
-        let text = "[BDCFF]\n[game]\n[cave]\nName=Slimy\n[map]\nWWWWW\nWPsXW\nWWWWW\n[/map]\n[/cave]\n[cave]\nName=Fine\n[map]\nWWWWW\nWPdXW\nWWWWW\n[/map]\n[/cave]\n[/game]\n[/BDCFF]\n";
+        let text = "[BDCFF]\n[game]\n[cave]\nName=Voodoo\n[map]\nWWWWW\nWPFXW\nWWWWW\n[/map]\n[/cave]\n[cave]\nName=Slimy\nSlimePermeabilityC64=3\n[map]\nWWWWW\nWPsXW\nWWWWW\n[/map]\n[/cave]\n[/game]\n[/BDCFF]\n";
         let set = bdcff(text, Path::new("s.bd")).unwrap();
         assert_eq!(set.caves.len(), 1);
-        assert_eq!(set.skipped[0].0, "Slimy");
-        assert!(set.skipped[0].1.contains("slime"), "{:?}", set.skipped);
+        assert_eq!(set.skipped[0].0, "Voodoo");
+        assert!(set.skipped[0].1.contains("dummy"), "{:?}", set.skipped);
+        // slime is our mire, and two bits set in the pattern pass one time in four
+        assert_eq!(set.caves[0].levels[0][1][2], Tile::Mire);
+        assert_eq!(set.caves[0].mire, 64);
     }
 
     #[test]

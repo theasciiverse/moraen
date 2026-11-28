@@ -15,6 +15,7 @@
 //! amoeba: 40               seconds of slow amoeba growth (optional)
 //! intermission: yes        optional; intermissions run faster
 //! trolls: 30               optional; seconds left when the thaw wakes the trolls
+//! mire: 64                 optional; chance in 256 a tick that mire lets a stone through
 //! grid:
 //! ```
 //!
@@ -25,9 +26,11 @@
 //! - `r` boulder, `d` diamond
 //! - `f` firefly (starts facing left), `b` butterfly (starts facing down), `a` amoeba
 //! - `t` a stone troll, asleep: a boulder until it wakes
+//! - `x` frost wall growing left or right, `v` up or down, `e` every way (the later
+//!   games' expanding walls); `s` mire (their slime)
 //! - `P` the inbox, where the player arrives; `X` the exit
 
-use crate::engine::{Dir, El};
+use crate::engine::{Dir, El, Grow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tile {
@@ -47,6 +50,10 @@ pub enum Tile {
     Troll,
     Inbox,
     Exit,
+    /// A frost wall (the expanding wall) and which ways it grows.
+    Frost(Grow),
+    /// Mire (slime): stones and gems sink through it.
+    Mire,
 }
 
 impl Tile {
@@ -66,6 +73,10 @@ impl Tile {
             't' => Tile::Troll,
             'P' => Tile::Inbox,
             'X' => Tile::Exit,
+            'x' => Tile::Frost(Grow::Across),
+            'v' => Tile::Frost(Grow::Upright),
+            'e' => Tile::Frost(Grow::All),
+            's' => Tile::Mire,
             _ => return None,
         })
     }
@@ -104,6 +115,10 @@ impl Tile {
             Tile::Troll => 't',
             Tile::Inbox => 'P',
             Tile::Exit => 'X',
+            Tile::Frost(Grow::Across) => 'x',
+            Tile::Frost(Grow::Upright) => 'v',
+            Tile::Frost(Grow::All) => 'e',
+            Tile::Mire => 's',
         }
     }
 
@@ -123,6 +138,8 @@ impl Tile {
             Tile::Troll => "troll",
             Tile::Inbox => "inbox",
             Tile::Exit => "exit",
+            Tile::Frost(_) => "frost",
+            Tile::Mire => "mire",
         }
     }
 
@@ -141,6 +158,8 @@ impl Tile {
             Tile::Troll => El::TrollAsleep,
             Tile::Inbox => El::Inbox,
             Tile::Exit => El::Outbox,
+            Tile::Frost(g) => El::Frost(g),
+            Tile::Mire => El::Mire,
         }
     }
 }
@@ -158,6 +177,8 @@ pub struct Cave {
     pub magic_secs: u32,
     pub amoeba_secs: u32,
     pub troll_secs: u32,
+    /// The chance in 256 that mire lets a stone through each tick (256: always).
+    pub mire: u16,
     pub intermission: bool,
     pub w: usize,
     pub h: usize,
@@ -231,6 +252,7 @@ pub fn parse(text: &str) -> Result<Cave, String> {
         magic_secs: 0,
         amoeba_secs: 0,
         troll_secs: crate::engine::TROLL_SECS,
+        mire: 256,
         intermission: false,
         w: 0,
         h: 0,
@@ -283,6 +305,7 @@ pub fn parse(text: &str) -> Result<Cave, String> {
             "magic" => cave.magic_secs = num(v)?,
             "amoeba" => cave.amoeba_secs = num(v)?,
             "trolls" => cave.troll_secs = num(v)?,
+            "mire" => cave.mire = num(v)?.min(256) as u16,
             "intermission" => cave.intermission = v == "yes",
             "author" => cave.author = v.to_string(),
             _ => return Err(format!("unknown key {key:?}")),
@@ -359,6 +382,9 @@ pub fn to_text(c: &Cave) -> String {
     }
     if c.troll_secs != crate::engine::TROLL_SECS {
         out += &format!("trolls: {}\n", c.troll_secs);
+    }
+    if c.mire != 256 {
+        out += &format!("mire: {}\n", c.mire);
     }
     if c.intermission {
         out += "intermission: yes\n";

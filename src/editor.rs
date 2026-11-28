@@ -4,7 +4,7 @@
 //! drawn: the same checks the game makes when it loads one.
 //!
 //! Keys: arrows move the cursor (Shift+arrows paint as they go); typing an
-//! element's character (as the file writes it: `W w m . : r d f b a t P X`
+//! element's character (as the file writes it: `W w m . : r d f b a t P X x v e s`
 //! and space) picks it and paints it; Enter paints the brush, Tab and
 //! Shift+Tab change it. Ctrl+B marks a corner and Ctrl+F fills the box from
 //! there to the cursor; Ctrl+Z and Ctrl+Y undo and redo; Ctrl+P edits the
@@ -12,7 +12,7 @@
 //! left button and picks up the element under it with the right.
 
 use crate::cave::{self, Cave, Tile};
-use crate::engine::{Dir, World};
+use crate::engine::{Dir, Grow, World};
 use crate::glyph;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -26,7 +26,7 @@ const RED: Color = Color::Rgb(220, 90, 70);
 const DIRT: Color = Color::Rgb(122, 86, 52);
 
 /// The brushes, in the order Tab steps through them.
-const BRUSHES: [(Tile, &str); 15] = [
+const BRUSHES: [(Tile, &str); 19] = [
     (Tile::Dirt, "dirt (takes the fill)"),
     (Tile::Earth, "dirt (never filled)"),
     (Tile::Space, "space"),
@@ -41,11 +41,15 @@ const BRUSHES: [(Tile, &str); 15] = [
     (Tile::Troll, "stone troll (asleep)"),
     (Tile::Inbox, "inbox (the start)"),
     (Tile::Exit, "exit (the hall doors)"),
+    (Tile::Frost(Grow::Across), "frost, grows across"),
+    (Tile::Frost(Grow::Upright), "frost, grows up/down"),
+    (Tile::Frost(Grow::All), "frost, grows every way"),
+    (Tile::Mire, "mire (stones sink)"),
     (Tile::Steel, ""),
 ];
 
 /// The cave's settings, as the header lines of our format.
-const FIELDS: [(&str, &str); 13] = [
+const FIELDS: [(&str, &str); 14] = [
     ("name", "the cave's name"),
     ("about", "one line for its card"),
     ("author", "who made it"),
@@ -57,6 +61,7 @@ const FIELDS: [(&str, &str); 13] = [
     ("magic", "seconds the rune-stone runs"),
     ("amoeba", "seconds of slow amoeba growth"),
     ("trolls", "seconds left when the thaw wakes the trolls"),
+    ("mire", "chance in 256 a tick that mire lets a stone through"),
     ("intermission", "yes or no"),
     ("size", "width and height, walls included"),
 ];
@@ -115,6 +120,7 @@ pub fn blank() -> Cave {
         magic_secs: 0,
         amoeba_secs: 0,
         troll_secs: crate::engine::TROLL_SECS,
+        mire: 256,
         intermission: false,
         w,
         h,
@@ -324,6 +330,7 @@ impl Editor {
             "magic" => c.magic_secs.to_string(),
             "amoeba" => c.amoeba_secs.to_string(),
             "trolls" => c.troll_secs.to_string(),
+            "mire" => c.mire.to_string(),
             "intermission" => if c.intermission { "yes" } else { "no" }.into(),
             "size" => format!("{} {}", c.w, c.h),
             _ => String::new(),
@@ -633,7 +640,7 @@ mod tests {
         assert!(e.set_field(7, "boulder 50, gold 3").unwrap_err().contains("gold"));
         assert!(e.set_field(0, "Little Pit").is_ok());
         assert_eq!(file_name(&e.cave.name), "little-pit.cave");
-        assert!(e.set_field(12, "30 15").is_ok());
+        assert!(e.set_field(13, "30 15").is_ok());
         assert_eq!((e.cave.w, e.cave.h, e.cave.grid.len(), e.cave.grid[0].len()), (30, 15, 15, 30));
         // the inbox is kept; the exit was cut off with the edge
         assert!(e.problem().unwrap().contains("exit"));

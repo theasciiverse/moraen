@@ -81,6 +81,17 @@ impl Dir {
     }
 }
 
+/// Which ways a frost wall (the 1980s expanding wall) grows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Grow {
+    /// Left, or right when left is taken (GDash's rule: one side a tick).
+    Across,
+    /// Up, or down when up is taken.
+    Upright,
+    /// Every way at once.
+    All,
+}
+
 /// What a cell holds. State lives in the element: falling or not, a fly's facing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum El {
@@ -120,6 +131,12 @@ pub enum El {
     OutboxOpen,
     /// Solid for four ticks, then space (or a diamond, or a boulder: `rubble`).
     Blast { stage: u8, diamonds: bool, rubble: bool },
+    /// Frost wall, the expanding wall of the later games: a wall (not rounded)
+    /// that grows one cell a tick into the space beside it.
+    Frost(Grow),
+    /// Mire, the later games' slime: a wall a boulder or gem resting on it sinks
+    /// through when there is space below, by chance each tick.
+    Mire,
 }
 
 impl El {
@@ -181,6 +198,10 @@ pub enum Event {
     TrollThrew,
     TrollFroze,
     TrollCrushed,
+    /// A frost wall grew a cell.
+    Frost,
+    /// A stone or gem sank through mire.
+    Sank,
     Died,
     Won,
     TimeUp,
@@ -283,6 +304,8 @@ pub struct World {
     pub moved: bool,
     /// Ticks the player has stood without a command (for the idle animation).
     pub idle: u32,
+    /// The chance in 256 that mire lets a stone or gem through, each tick.
+    pub mire: u16,
     born: bool,
     /// Ticks since the player was last seen in the grid.
     pub unseen: u32,
@@ -362,6 +385,7 @@ impl World {
             facing: Dir::Right,
             moved: false,
             idle: 0,
+            mire: cave.mire,
             born: false,
             unseen: 0,
             flash: 0,
@@ -465,6 +489,8 @@ impl World {
                 El::Troll { dir, cool, rest } => self.troll(i, dir, cool, rest),
                 El::Thrown(d) => self.thrown(i, d),
                 El::Amoeba => self.amoeba(i, &mut amoeba),
+                El::Frost(g) => self.frost(i, g),
+                El::Mire => self.mire(i),
                 El::Blast { stage, diamonds, rubble } => {
                     self.cells[i] = if stage >= 3 {
                         if diamonds {
@@ -600,6 +626,41 @@ impl World {
             }
             _ => {}
         }
+    }
+
+    /// A frost wall grows into the space beside it; the new piece waits a tick.
+    fn frost(&mut self, i: usize, g: Grow) {
+        let ways: &[&[Dir]] = match g {
+            Grow::Across => &[&[Dir::Left, Dir::Right]],
+            Grow::Upright => &[&[Dir::Up, Dir::Down]],
+            Grow::All => &[&[Dir::Left], &[Dir::Right], &[Dir::Up], &[Dir::Down]],
+        };
+        for choice in ways {
+            // the first of the choice that is open
+            if let Some(t) = choice.iter().filter_map(|&d| self.step(i, d)).find(|&t| self.cells[t] == El::Space) {
+                self.put(t, El::Frost(g));
+                self.events.push(Event::Frost);
+            }
+        }
+    }
+
+    /// Mire lets a resting boulder or gem above it through to the space below.
+    fn mire(&mut self, i: usize) {
+        if self.mire < 256 && (self.rng.byte() as u16) >= self.mire {
+            return;
+        }
+        let (Some(up), Some(down)) = (self.step(i, Dir::Up), self.step(i, Dir::Down)) else { return };
+        if self.cells[down] != El::Space {
+            return;
+        }
+        let sunk = match self.cells[up] {
+            El::Boulder => El::BoulderFalling,
+            El::Diamond => El::DiamondFalling,
+            _ => return,
+        };
+        self.cells[up] = El::Space;
+        self.put(down, sunk);
+        self.events.push(Event::Sank);
     }
 
     fn walk(&mut self, from: usize, to: usize) {
@@ -965,6 +1026,7 @@ mod tests {
             amoeba_secs: 1000,
             // no thaw unless a test sets one
             troll_secs: 0,
+            mire: 256,
             intermission: false,
             w: grid[0].len(),
             h: grid.len(),
@@ -1006,6 +1068,53 @@ mod tests {
         assert_eq!(w.at(2, 3), El::BoulderFalling);
         w.tick(NONE);
         assert_eq!(w.at(2, 3), El::Boulder, "lands on steel and rests");
+    }
+
+    #[test]
+    fn frost_grows_a_cell_a_tick_one_side_at_a_time() {
+        let mut w = world("WWWWWWW\nW  x  W\nWWWWWWW");
+        w.tick(NONE);
+        // left first, and the new piece waits for the next tick
+        assert_eq!((w.at(2, 1), w.at(1, 1), w.at(4, 1)), (El::Frost(Grow::Across), El::Space, El::Space));
+        assert!(w.events.contains(&Event::Frost));
+        w.tick(NONE);
+        assert_eq!(w.at(1, 1), El::Frost(Grow::Across));
+        // left is full: now the right
+        for _ in 0..3 {
+            w.tick(NONE);
+        }
+        assert!((1..6).all(|x| w.at(x, 1) == El::Frost(Grow::Across)));
+    }
+
+    #[test]
+    fn frost_growing_every_way_fills_its_room_and_stops_at_the_hero() {
+        let mut w = world("WWWWW\nW   W\nW e W\nW  PW\nWWWWW");
+        for _ in 0..6 {
+            w.tick(NONE);
+        }
+        assert_eq!(w.at(3, 3), El::Player, "it grows only into space");
+        assert_eq!(w.cells.iter().filter(|&&e| e == El::Frost(Grow::All)).count(), 8);
+        assert!(!El::Frost(Grow::All).rounded(), "nothing rolls off it");
+    }
+
+    #[test]
+    fn a_stone_sinks_through_mire_into_the_space_below() {
+        let mut w = world("WWWWW\nW r W\nW s W\nW   W\nW   W\nWWWWW");
+        w.tick(NONE);
+        assert_eq!((w.at(2, 1), w.at(2, 3)), (El::Space, El::BoulderFalling));
+        assert!(w.events.contains(&Event::Sank));
+        // not when the way below is blocked, and only by chance when mire is thick
+        let mut w = world("WWWWW\nW d W\nW s W\nW r W\nWWWWW");
+        w.tick(NONE);
+        assert_eq!(w.at(2, 1), El::Diamond);
+        let mut w = world("WWWWW\nW r W\nW s W\nW   W\nW   W\nWWWWW");
+        w.mire = 32;
+        let mut ticks = 0;
+        while w.at(2, 1) == El::Boulder {
+            w.tick(NONE);
+            ticks += 1;
+        }
+        assert!(ticks > 1, "thick mire held it a while");
     }
 
     #[test]

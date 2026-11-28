@@ -117,6 +117,20 @@ pub fn look(world: &World, i: usize) -> (&'static str, Style) {
             let g = ["oO", "Oo", "oo", "OO"][(phase(world, i, 2) % 4) as usize];
             (g, s(AMOEBA).bg(AMOEBA_BG))
         }
+        // frost wall: rime ice, its growing edge pointing the ways it grows
+        El::Frost(g) => {
+            let t = match g {
+                crate::engine::Grow::Across => "<>",
+                crate::engine::Grow::Upright => "/\\",
+                crate::engine::Grow::All => "**",
+            };
+            (t, s(Color::Rgb(210, 240, 255)).bg(Color::Rgb(70, 110, 140)))
+        }
+        // mire: dark bog water, slowly stirring
+        El::Mire => {
+            let g = ["~~", "~-", "-~", "~~"][(phase(world, i, 6) % 4) as usize];
+            (g, s(Color::Rgb(150, 160, 90)).bg(Color::Rgb(46, 40, 22)))
+        }
         // the inbox flashes against a steel look until it opens
         El::Inbox => {
             if t % 2 == 0 { ("▓▓", s(Color::White)) } else { ("▓▓", s(STEEL)) }

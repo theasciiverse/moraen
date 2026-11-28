@@ -58,6 +58,10 @@ pub enum Sfx {
     TrollThrow,
     TrollFreeze,
     Oof,
+    /// A frost wall grows a cell: an icy crackle.
+    Frost,
+    /// A stone sinks through mire: a gloop.
+    Sank,
     Died,
     TimeUp,
     /// Out through the doors.
@@ -70,7 +74,9 @@ pub enum Sfx {
     GameOver,
 }
 
-pub const ALL_SFX: [Sfx; 28] = [
+pub const ALL_SFX: [Sfx; 30] = [
+    Sfx::Frost,
+    Sfx::Sank,
     Sfx::Dig,
     Sfx::Gem,
     Sfx::GemExtra,
@@ -168,7 +174,7 @@ impl Audio {
         }
         let i = ALL_SFX.iter().position(|&s| s == sfx).unwrap_or(0);
         let gap = match sfx {
-            Sfx::Thud | Sfx::Tink | Sfx::Dig => 45,
+            Sfx::Thud | Sfx::Tink | Sfx::Dig | Sfx::Frost => 45,
             Sfx::Boom => 90,
             Sfx::RunePass => 60,
             _ => 25,
@@ -213,6 +219,8 @@ pub fn sfx_for(e: Event, extra: bool) -> Option<Sfx> {
         Event::TrollThrew => Sfx::TrollThrow,
         Event::TrollFroze => Sfx::TrollFreeze,
         Event::TrollCrushed => Sfx::Oof,
+        Event::Frost => Sfx::Frost,
+        Event::Sank => Sfx::Sank,
         Event::Died => Sfx::Died,
         Event::Won => Sfx::Out,
         Event::TimeUp => Sfx::TimeUp,
@@ -441,6 +449,10 @@ pub fn render_sfx(s: Sfx) -> Vec<f32> {
         // out through the doors
         Sfx::Out => chord(&[tune(&[(67.0, 0.1), (71.0, 0.1), (74.0, 0.1), (79.0, 0.35)], 0.13, square), tune(&[(55.0, 0.3), (62.0, 0.35)], 0.1, tri)]),
         Sfx::Bonus => bell(1318.0, 0.06, 40.0, 0.06),
+        // ice cracking as it spreads: bright clicks over a faint glassy ring
+        Sfx::Frost => chord(&[synth(0.09, 67, |t, n| n.next() * (-t * 90.0).exp() * if (t * 300.0) as i32 % 3 == 0 { 0.25 } else { 0.08 }), bell(3520.0, 0.12, 35.0, 0.02)]),
+        // a stone sinking through bog: a low wet bubble
+        Sfx::Sank => chord(&[glide(0.22, 220.0, 90.0, 0.2, sine), glide(0.12, 600.0, 300.0, 0.05, sine)]),
         Sfx::ExtraLife => tune(&[(72.0, 0.08), (76.0, 0.08), (79.0, 0.08), (84.0, 0.08), (88.0, 0.3)], 0.12, square),
         Sfx::MenuMove => tune(&[(79.0, 0.04)], 0.06, tri),
         Sfx::MenuGo => tune(&[(74.0, 0.06), (81.0, 0.06), (86.0, 0.2)], 0.1, square),
@@ -466,7 +478,7 @@ mod tests {
     #[test]
     fn every_event_but_a_boulder_starting_has_a_sound() {
         use Event::*;
-        for e in [Hatched, Born, Dig, Collect, ExitOpened, Push, BoulderLand, DiamondLand, Explosion, MagicActivated, MagicExpired, MagicPass, AmoebaToBoulders, AmoebaToDiamonds, TimePing, TrollWoke, TrollThrew, TrollFroze, TrollCrushed, Died, Won, TimeUp] {
+        for e in [Hatched, Born, Dig, Collect, ExitOpened, Push, BoulderLand, DiamondLand, Explosion, MagicActivated, MagicExpired, MagicPass, AmoebaToBoulders, AmoebaToDiamonds, TimePing, TrollWoke, TrollThrew, TrollFroze, TrollCrushed, Frost, Sank, Died, Won, TimeUp] {
             assert!(sfx_for(e, false).is_some(), "{e:?}");
         }
         assert_eq!(sfx_for(BoulderStart, false), None);
