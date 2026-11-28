@@ -80,6 +80,8 @@ pub struct Input {
     /// `M`: sound on and off; `N`: music on and off.
     pub mute: bool,
     pub music: bool,
+    /// `E`: edit the chosen cave (in the other caves' list).
+    pub edit: bool,
     #[cfg(feature = "gamepad")]
     gilrs: Option<gilrs::Gilrs>,
 }
@@ -134,6 +136,7 @@ impl Input {
             toggle_gfx: false,
             mute: false,
             music: false,
+            edit: false,
             #[cfg(feature = "gamepad")]
             gilrs,
         }
@@ -191,6 +194,7 @@ impl Input {
             KeyCode::Char('g' | 'G') if press => self.toggle_gfx = true,
             KeyCode::Char('m' | 'M') if press => self.mute = true,
             KeyCode::Char('n' | 'N') if press => self.music = true,
+            KeyCode::Char('e' | 'E') if press => self.edit = true,
             _ => {}
         }
     }

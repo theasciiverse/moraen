@@ -43,6 +43,19 @@ yet (slime, expanding walls, R'n'D's own creatures) is listed with what it
 needs, and skipped. `moraen --list <file or folder>` shows what it makes of
 them without playing.
 
+## Make your own
+
+MAKE A CAVE on the title screen opens the cave editor. Move with the
+arrows (Shift+arrows paint as they go), type an element's character to
+paint it (`W` steel, `w` brick, `m` rune-stone, `.` dirt that takes the
+cave's random fill, `:` dirt that never does, space, `r` boulder, `d` gem,
+`f` firefly, `b` butterfly, `a` amoeba, `t` stone troll, `P` start, `X`
+exit), or paint with the mouse. Ctrl+B and Ctrl+F fill a box, Ctrl+Z and
+Ctrl+Y undo and redo, Ctrl+P sets the name, quota, time, fill and the rest,
+Ctrl+T plays it, Ctrl+S saves it to the `caves` folder, where OTHER CAVES
+lists it under My caves. E there opens any cave in the editor. The files
+are plain text; share a cave by sharing its file.
+
 ## Credits
 
 A love letter to the 1984 cave-digging classic: a faithful engine for its

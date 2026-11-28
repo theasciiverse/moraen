@@ -58,7 +58,18 @@ impl Browser {
         for p in PATHS.get().into_iter().flatten() {
             sets.extend(import::load(p));
         }
-        let sets: Vec<_> = sets.into_iter().map(|r| r.map(Rc::new)).collect();
+        let mine = folder();
+        let sets: Vec<_> = sets
+            .into_iter()
+            .map(|r| {
+                r.map(|mut s| {
+                    if mine.as_ref() == Some(&s.source) {
+                        s.name = "My caves".into();
+                    }
+                    Rc::new(s)
+                })
+            })
+            .collect();
         for s in &sets {
             match s {
                 Ok(s) => log::info!("cave set {:?} from {}: {} caves, {} skipped", s.name, s.source.display(), s.caves.len(), s.skipped.len()),
@@ -128,6 +139,12 @@ impl Browser {
         }
     }
 
+    /// The cave under the cursor in an open set, to edit.
+    pub fn chosen(&self) -> Option<crate::cave::Cave> {
+        let Some(Ok(set)) = self.open.and_then(|k| self.sets.get(k)) else { return None };
+        set.caves.get(self.cave_sel).cloned()
+    }
+
     pub fn draw(&self, area: Rect, buf: &mut Buffer) {
         let amber = Style::new().fg(AMBER).add_modifier(Modifier::BOLD);
         let green = Style::new().fg(GREEN);
@@ -171,7 +188,7 @@ impl Browser {
                 let mut rows: Vec<(String, Style)> = set.caves.iter().enumerate().map(|(i, c)| (format!("{:>3}  {}{}", i + 1, c.name, if c.intermission { "  (intermission)" } else { "" }), green)).collect();
                 rows.extend(set.skipped.iter().map(|(n, why)| (format!("  -  {n}  ({why})"), dim)));
                 list(buf, y, &rows, self.cave_sel);
-                put(buf, bottom - 2, &format!("LEVEL < {} >   left/right level   Enter play from here   Esc back", self.level), dim);
+                put(buf, bottom - 2, &format!("LEVEL < {} >   left/right level   Enter play from here   E edit   Esc back", self.level), dim);
             }
             _ => {
                 put(buf, y, "OTHER CAVES", amber);

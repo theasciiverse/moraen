@@ -78,7 +78,7 @@ pub fn shout(buf: &mut Buffer, area: Rect, col: i32, row: i32, wide: i32) {
     buf.set_string(x as u16, y as u16, OOF, Style::new().fg(Color::Rgb(255, 230, 120)).bg(Color::Rgb(40, 34, 24)).add_modifier(Modifier::BOLD));
 }
 
-fn look(world: &World, i: usize) -> (&'static str, Style) {
+pub fn look(world: &World, i: usize) -> (&'static str, Style) {
     let s = |c: Color| Style::new().fg(c);
     let t = world.ticks;
     match world.cells[i] {

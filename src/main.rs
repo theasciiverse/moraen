@@ -15,6 +15,7 @@
 mod audio;
 mod browse;
 mod cave;
+mod editor;
 mod engine;
 mod font;
 mod glyph;
@@ -134,6 +135,8 @@ enum State {
     Cleared(u32),
     /// Choosing among other caves.
     Browse,
+    /// Drawing a cave in the editor.
+    Edit,
     GameOver,
 }
 
@@ -201,6 +204,9 @@ struct Session {
     /// instead of the first world.
     set: Option<Rc<import::Set>>,
     browser: Option<browse::Browser>,
+    editor: Option<Box<editor::Editor>>,
+    /// The editor waiting while its cave is test-played.
+    testing: Option<Box<editor::Editor>>,
 }
 
 impl Session {
@@ -255,6 +261,8 @@ impl Session {
             title: None,
             set,
             browser: None,
+            editor: None,
+            testing: None,
         };
         s.start(seed);
         s.state = State::Card(CARD_FRAMES);
@@ -402,9 +410,20 @@ impl Session {
             }
             State::Browse => {
                 let (dir, go) = input.take_menu();
+                if std::mem::take(&mut input.edit)
+                    && let Some(c) = self.browser.as_ref().and_then(|b| b.chosen())
+                {
+                    self.browser = None;
+                    return self.open_editor(c);
+                }
                 return self.browse_input(dir, go, false);
             }
+            State::Edit => return,
             State::Cleared(n) => {
+                if (n == 0 || pressed) && self.testing.is_some() {
+                    input.take_menu();
+                    return self.to_menu();
+                }
                 if n == 0 || pressed {
                     input.take_menu();
                     info!("on to the next cave");
@@ -476,6 +495,34 @@ impl Session {
         }
     }
 
+    fn open_editor(&mut self, cave: Cave) {
+        info!("editor on {:?}", cave.name);
+        self.editor = Some(Box::new(editor::Editor::new(cave)));
+        self.state = State::Edit;
+    }
+
+    /// A key in the editor: drawing, saving, test-playing or leaving.
+    fn editor_key(&mut self, k: event::KeyEvent) {
+        let Some(ed) = &mut self.editor else { return };
+        match ed.key(k) {
+            editor::Out::Stay => {}
+            editor::Out::Leave => {
+                info!("editor closed");
+                self.editor = None;
+                self.state = State::Menu;
+            }
+            editor::Out::Play(cave) => {
+                info!("test-playing {:?}", cave.name);
+                let ed = self.editor.take();
+                let set = import::Set { name: "test".into(), author: String::new(), source: Default::default(), caves: vec![cave], skipped: Vec::new() };
+                let (gfx, zoom, start, menu_level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
+                *self = Session::new_in(Some(Rc::new(set)), 0, menu_level, seed());
+                (self.gfx, self.zoom, self.menu_start, self.menu_level) = (gfx, zoom, start, menu_level);
+                self.testing = ed;
+            }
+        }
+    }
+
     /// How many caves this game goes through.
     fn count(&self) -> usize {
         self.set.as_ref().map_or(cave::FILES.len(), |s| s.caves.len())
@@ -513,6 +560,13 @@ impl Session {
 
     /// Back to the start menu, keeping the graphics settings and the last choices.
     fn to_menu(&mut self) {
+        if let Some(ed) = self.testing.take() {
+            info!("test over, back to the editor");
+            self.editor = Some(ed);
+            self.state = State::Edit;
+            self.paused = false;
+            return;
+        }
         let (gfx, zoom, start, level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
         *self = Session::menu(level);
         (self.gfx, self.zoom, self.menu_start) = (gfx, zoom, start);
@@ -524,8 +578,8 @@ impl Session {
         if dir.is_some() {
             self.sounds.push(Sfx::MenuMove);
         }
-        // the first world's starts, then OTHER CAVES
-        let rows = cave::STARTS.len() + 1;
+        // the first world's starts, then OTHER CAVES and MAKE A CAVE
+        let rows = cave::STARTS.len() + 2;
         match dir {
             Some(Dir::Up) => self.menu_start = (self.menu_start + rows - 1) % rows,
             Some(Dir::Down) => self.menu_start = (self.menu_start + 1) % rows,
@@ -536,6 +590,10 @@ impl Session {
         if go && self.menu_start == cave::STARTS.len() {
             self.sounds.push(Sfx::MenuGo);
             return self.open_browser();
+        }
+        if go && self.menu_start == cave::STARTS.len() + 1 {
+            self.sounds.push(Sfx::MenuGo);
+            return self.open_editor(editor::blank());
         }
         if go {
             let (gfx, zoom, start, level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
@@ -556,7 +614,7 @@ impl Session {
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
         let bottom = area.y + area.height;
         // the menu needs 11 rows; the logo and the little cave take what is left
-        let menu_rows = 13u16;
+        let menu_rows = 14u16;
         // and the tag line under the logo takes two
         let spare = area.height.saturating_sub(menu_rows + 3);
         let scale = (1..=4).rev().find(|&k| font::width("MORAEN", k) + 4 <= area.width as i32 && (font::H * k + k + 1) / 2 + 2 <= spare as i32).unwrap_or(0);
@@ -612,14 +670,16 @@ impl Session {
             let s = format!("{} {:<8} {:<12}{}", if sel { ">" } else { " " }, cave::label(i), c.name.to_uppercase(), if sel { "<" } else { " " });
             line(buf, y + 1 + k as u16, &s, if sel { amber } else { green });
         }
-        let sel = self.menu_start == cave::STARTS.len();
-        line(buf, y + 6, &format!("{} OTHER CAVES           {}", if sel { ">" } else { " " }, if sel { "<" } else { " " }), if sel { amber } else { green });
-        line(buf, y + 8, &format!("LEVEL  < {} >", self.menu_level), amber);
-        if self.best > 0 {
-            line(buf, y + 9, &format!("BEST {:06}", self.best), green);
+        for (k, label) in ["OTHER CAVES", "MAKE A CAVE"].iter().enumerate() {
+            let sel = self.menu_start == cave::STARTS.len() + k;
+            line(buf, y + 6 + k as u16, &format!("{} {:<21} {}", if sel { ">" } else { " " }, label, if sel { "<" } else { " " }), if sel { amber } else { green });
         }
-        line(buf, y + 11, "up/down where   left/right level   Space or Enter to dig", dim);
-        line(buf, y + 12, "G graphics   M sound   N music   Esc quit", dim);
+        line(buf, y + 9, &format!("LEVEL  < {} >", self.menu_level), amber);
+        if self.best > 0 {
+            line(buf, y + 10, &format!("BEST {:06}", self.best), green);
+        }
+        line(buf, y + 12, "up/down where   left/right level   Space or Enter to dig", dim);
+        line(buf, y + 13, "G graphics   M sound   N music   Esc quit", dim);
     }
 
     fn draw_card(&self, area: Rect, buf: &mut Buffer) {
@@ -653,6 +713,12 @@ impl Session {
             State::Browse => {
                 if let Some(b) = &self.browser {
                     b.draw(area, buf);
+                }
+                return;
+            }
+            State::Edit => {
+                if let Some(e) = &mut self.editor {
+                    e.draw(area, buf);
                 }
                 return;
             }
@@ -979,6 +1045,7 @@ impl Session {
         let w = &self.world;
         let mode = match self.state {
             State::Menu | State::Browse => music::Mode::Title,
+            State::Edit => music::Mode::Silent,
             State::Card(_) | State::Playing => music::Mode::Cave,
             State::Bonus | State::Cleared(_) => music::Mode::Cleared,
             State::GameOver => music::Mode::GameOver,
@@ -1042,12 +1109,42 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
     }
     let mut last = Instant::now();
     let mut last_log = Instant::now();
+    let mut mouse_on = false;
 
     let result = loop {
         let deadline = last + FRAME;
         while event::poll(deadline.saturating_duration_since(Instant::now()))? {
-            if let TermEvent::Key(k) = event::read()? {
+            let ev = event::read()?;
+            if session.state == State::Edit {
+                // the editor takes keys and the mouse as they are
+                match ev {
+                    TermEvent::Key(k) if k.modifiers.contains(event::KeyModifiers::CONTROL) && k.code == event::KeyCode::Char('c') => input.quit = true,
+                    TermEvent::Key(k) => {
+                        debug!("editor key {:?} {:?} {:?}", k.code, k.kind, k.modifiers);
+                        session.editor_key(k);
+                        input.take_menu();
+                    }
+                    TermEvent::Mouse(m) => {
+                        if let Some(e) = &mut session.editor {
+                            e.mouse(m);
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if let TermEvent::Key(k) = ev {
                 input.on_key(k, Instant::now());
+            }
+        }
+        // the mouse is caught only while the editor is open
+        let want_mouse = session.state == State::Edit;
+        if want_mouse != mouse_on {
+            mouse_on = want_mouse;
+            if mouse_on {
+                execute!(io::stdout(), event::EnableMouseCapture)?;
+            } else {
+                execute!(io::stdout(), event::DisableMouseCapture)?;
             }
         }
         input.poll_pads();
@@ -1112,6 +1209,9 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
     };
     if kitty {
         let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+    }
+    if mouse_on {
+        let _ = execute!(io::stdout(), event::DisableMouseCapture);
     }
     ratatui::restore();
     info!("quit, score {}", session.score);
