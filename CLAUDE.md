@@ -15,7 +15,10 @@ private at github.com/theasciiverse/moraen.
 Version 0.6.0 (2026-11-28): synthesised sound and music, a title screen,
 results screens, a pixel-font HUD and the hero's idle animation (0.5.0);
 other people's caves (BDCFF, GDash `.bd`, R'n'D level sets) and the cave
-editor (0.6.0). What comes next, release by release, is in `ROADMAP.md`.
+editor (0.6.0). Version 0.7.0 (2026-11-28): two more worlds, the Fens and the
+Rune Engine, with the later games' picks and the terminal elements, every new cave
+won at every level by the route bot. What comes next, release by release, is in
+`ROADMAP.md`.
 
 ```bash
 cargo run --release                       # play (--cave 1-20 skips the menu, --level 1-5)
@@ -29,7 +32,8 @@ cargo test
 python3 tools/design_world1.py            # redraw the first world's caves
 ```
 
-Code: `src/engine.rs` (the tick, all rules, tests), `src/cave.rs` (cave format),
+Code: `src/engine.rs` (the tick, all rules, tests), `src/cave.rs` (cave format, the
+campaign's worlds), `src/bot.rs` (the route bot, tests only),
 `src/glyph.rs` (glyph mode), `src/pixel.rs` (pixel mode, the hero's poses), `src/font.rs` (3x5
 pixel font), `src/audio.rs` and `src/music.rs` (all sound, synthesised), `src/save.rs` (state
 folder: best score), `src/import.rs` (BDCFF, GDash `.bd`, R'n'D), `src/browse.rs` (OTHER

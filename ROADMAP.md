@@ -1,9 +1,9 @@
 # Roadmap
 
-Moraen is at 0.6.0 (2026-11-28): the engine is complete, the first world
-is playable, with sound, music, title and results screens; it plays
-other people's cave files and has a cave editor. The rest of the approved
-plan (2026-10-05) is still to build.
+Moraen is at 0.7.0 (2026-11-28): the engine is complete, three worlds are
+playable (the Moraine, the Fens, the Rune Engine), with sound, music, title
+and results screens; it plays other people's cave files and has a cave
+editor. Two players and the play-through remain.
 1.0.0 is when everything below is in.
 
 ## 0.4.0: built
@@ -38,7 +38,7 @@ plan (2026-10-05) is still to build.
 - [x] The cave editor, saving our own text format; OTHER CAVES lists the
   player's own caves, and any cave opens in the editor
 
-## 0.7.0: more worlds
+## 0.7.0: more worlds (built 2026-11-28)
 
 - [x] Slime and expanding wall (BD2) in the engine, as mire and frost walls
   (working names), in the editor and read from imported caves (2026-11-28;
