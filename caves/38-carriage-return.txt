@@ -1,0 +1,30 @@
+name: Carriage Return
+about: a cursor types boulders onto the gems; run between the keystrokes
+value: 10 15
+quota: 10 11 12 13 14
+time: 150 140 130 120 110
+seed: 215 219 52 33 187
+fill: boulder 20, diamond 4
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:Pw_                                w.W
+W::w                                 w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w  d   d   d   d   d   d   d   d ::.W
+W..w:::::::::::::::::::::::::::::::::w.W
+W......................................W
+W..w_                                w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w                                 w.W
+W..w  d   d   d   d   d   d   d   d ::.W
+W..w:::::::::::::::::::::::::::::::::w.W
+W....................................X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

@@ -45,10 +45,12 @@ plan (2026-10-05) is still to build.
   over GDash's bundled `.bd` files, playable caves went from about 500 to 663)
 - [x] A world that brings them in: the Fens, ten caves (2026-11-28), every one
   won at every level by the route bot in the tests
-- [ ] Picks from the later games (keys and doors, conveyors, gravity switch,
-  bombs, acid, ...), a few per world
-- [ ] The terminal worlds: a cave that scrolls up like output, glitch tiles,
-  a cursor that types new boulders in
+- [x] Picks from the later games, a few per world (2026-11-28): rune keys and
+  doors and ice flow with its lever in the Fens, the lodestone (gravity switch)
+  in the Rune Engine; bombs, acid and the rest wait for later worlds
+- [x] The terminal worlds: the Rune Engine, ten caves (2026-11-28) with caves
+  that scroll up like output, glitch tiles and a cursor that types boulders in,
+  every one won at every level by the route bot
 
 ## 0.8.0: two players
 

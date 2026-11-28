@@ -1,0 +1,31 @@
+name: Core Dump
+about: fireflies in rings of rotten bits, and gems that fall upward
+value: 10 15
+quota: 12 13 14 15 15
+time: 150 140 130 120 110
+seed: 19 146 73 236 189
+fill: boulder 30, diamond 6
+mire: 96
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W::::::::::::::::::::::::::::::::::::::W
+W:P:::::::::???????::::::::::::::::::::W
+W:::::::::::?f    ?:::d:::::::::::@::::W
+W:::wwwww:::?     ?::::::::::::::::::::W
+W:::     :::???????::::::::::::::::::::W
+W:::     ::::::::::::::::::::::::::::d:W
+W:::     :::::::::::::::::???????::::::W
+W:::wsssw:::::::::::::::::?f    ?::::::W
+W:::w   w:::::::::::::::::?     ?::::::W
+W:::wdddw:::::d:::::@:::::???????::::::W
+W:::wwwww::::::::::::::::::::::::::::::W
+W:d::::::::::::::wwwwww::d:::wwwww::d::W
+W:::::???????::::      ::::::     :::::W
+W:::::?f    ?::::      ::::::     :::::W
+W:::::?     ?::::      ::::::     :::::W
+W:::::???????::::wssssw::::::wsssw:::::W
+W::::::::::::::::w    w::::::w   w:::::W
+W:::::::::d::::::wddddw::::::wdddw:::::W
+W::d:::::::::::::wwwwww:d::::wwwww:::X:W
+W::::::::::::::::::::::::::::::::::::::W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

@@ -1,0 +1,22 @@
+name: Bell
+about: intermission: output scrolling by fast, gems in every line
+value: 20 30
+quota: 8 9 10 11 12
+time: 30 28 26 24 22
+seed: 234 16 125 144 105
+fill: boulder 30, diamond 40
+scroll: 9
+intermission: yes
+grid:
+WWWWWWWWWWWWWWWWWWWW
+W..................W
+W..................W
+W.......::::.......W
+W.......:P::.......W
+W.......::::.......W
+W..................W
+W..................W
+W..................W
+W..................W
+W..................W
+WWWWWWWWWWXWWWWWWWWW

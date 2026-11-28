@@ -245,9 +245,10 @@ pub struct Cave {
 }
 
 /// The campaign, in play order: four caves, then an intermission, again and again.
-/// The Moraine (the first 25; its last group brings the stone trolls), then the
-/// Fens (mire, frost, rune keys and doors, ice flow).
-pub const FILES: [&str; 35] = [
+/// The Moraine (the first 25; its last group brings the stone trolls), the Fens
+/// (mire, frost, rune keys and doors, ice flow), then the Rune Engine (scrolling
+/// caves, glitch tiles, the typing cursor, the lodestone).
+pub const FILES: [&str; 45] = [
     include_str!("../caves/01-first-thaw.txt"),
     include_str!("../caves/02-erratic.txt"),
     include_str!("../caves/03-drumlin.txt"),
@@ -283,14 +284,25 @@ pub const FILES: [&str; 35] = [
     include_str!("../caves/33-flark.txt"),
     include_str!("../caves/34-old-halls.txt"),
     include_str!("../caves/35-meltwater.txt"),
+    include_str!("../caves/36-scrollback.txt"),
+    include_str!("../caves/37-bit-rot.txt"),
+    include_str!("../caves/38-carriage-return.txt"),
+    include_str!("../caves/39-polarity.txt"),
+    include_str!("../caves/40-bell.txt"),
+    include_str!("../caves/41-tail.txt"),
+    include_str!("../caves/42-teletype.txt"),
+    include_str!("../caves/43-core-dump.txt"),
+    include_str!("../caves/44-end-of-file.txt"),
+    include_str!("../caves/45-null.txt"),
 ];
 
 /// Where a new game may start: the first cave after each intermission.
-pub const STARTS: [usize; 7] = [0, 5, 10, 15, 20, 25, 30];
+pub const STARTS: [usize; 9] = [0, 5, 10, 15, 20, 25, 30, 35, 40];
 
 /// The worlds, by the place of their first cave: the moraine the ice left, the
-/// fens and the clan's old halls beneath them.
-pub const WORLDS: [(&str, usize); 2] = [("The Moraine", 0), ("The Fens", 25)];
+/// fens and the clan's old halls beneath them, and under the halls the clan's rune
+/// engine, still typing its output into the rock.
+pub const WORLDS: [(&str, usize); 3] = [("The Moraine", 0), ("The Fens", 25), ("The Rune Engine", 35)];
 
 /// The world a cave of the campaign is in.
 pub fn world_of(i: usize) -> &'static str {
@@ -502,6 +514,9 @@ mod tests {
         for &s in &STARTS {
             assert!(!load(s).intermission);
         }
+        assert_eq!((world_of(0), world_of(24), world_of(25), world_of(44)), ("The Moraine", "The Moraine", "The Fens", "The Rune Engine"));
+        // every world opens a start
+        assert!(WORLDS.iter().all(|w| STARTS.contains(&w.1)));
     }
 
     #[test]
@@ -512,6 +527,7 @@ mod tests {
             assert_eq!(back.grid, c.grid, "{}", c.name);
             assert_eq!((back.quotas, back.times, back.seeds, back.value, back.extra_value), (c.quotas, c.times, c.seeds, c.value, c.extra_value));
             assert_eq!((back.magic_secs, back.amoeba_secs, back.troll_secs, back.intermission), (c.magic_secs, c.amoeba_secs, c.troll_secs, c.intermission));
+            assert_eq!((back.mire, back.scroll), (c.mire, c.scroll), "{}", c.name);
             assert_eq!(back.fill, c.fill, "{}", c.name);
         }
     }

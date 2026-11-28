@@ -1,0 +1,30 @@
+name: Teletype
+about: turn the fall sideways and the typing piles up against the wall
+value: 10 15
+quota: 9 10 10 11 11
+time: 150 140 130 120 110
+seed: 57 12 140 125 114
+fill: boulder 20, diamond 4
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W......................................W
+W.w_                                  .W
+W.w                                   .W
+W.w                                   .W
+W.w                                   .W
+W.w                                   .W
+W.w                                   .W
+W.w                                   .W
+W.w                                   .W
+W.w                                   .W
+W.:   d  d  d  d  d  d  d  d  d  d  d::W
+W.wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwW
+W......................................W
+W:::................:::..........:::...W
+W:P:................:@:..........:@:...W
+W:::................:::..........:::...W
+W......................................W
+W......................................W
+W....................................X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

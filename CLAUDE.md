@@ -309,6 +309,45 @@ little more each round, 400,000 ticks in all). Its wins say a cave can be won, n
 that it plays well: a person still has to play and tune them. On the first world it
 wins the caves that need no deliberate trick (it never drops a stone on a fly).
 
+## The third world, the Rune Engine (built 2026-11-28)
+
+Under the halls the clan's rune engine still runs, typing its endless output into
+the rock: the terminal worlds, only possible here. Ten caves, drawn by
+`tools/design_world3.py` (helpers shared with world 2 in `tools/cavedraw.py`).
+
+| # | Cave | Teaches |
+|---|---|---|
+| 29 | Scrollback | the cave scrolls up a line every 14 ticks; keep digging down, the doors are in the floor |
+| 30 | Bit Rot | rooms walled with glitch tiles: dig through while they're dirt |
+| 31 | Carriage Return | two cursors typing boulders onto rows of gems |
+| 32 | Polarity | the lodestone: gems in sealed boxes roofed with mire fall upward out of them |
+| i8 | Bell | output scrolling fast, gems in every line |
+| 33 | Tail | scrolling, with glitch tiles in the new lines |
+| 34 | Teletype | turn the fall sideways and the typing piles up against the wall |
+| 35 | Core Dump | fireflies in glitch rings, gems that fall upward, two lodestones |
+| 36 | End of File | a slow scroll with a cursor typing, glitch, a firefly and the lodestone |
+| i9 | Null | a maze of glitch with a gem in every cell |
+
+The elements (`src/engine.rs`):
+
+- **Scrolling** (`scroll: N` in the cave file, ticks between lines): every row inside
+  the steel moves up one, the top one is lost (the hero in it, in a blast), a new
+  line of dirt with the cave's fill comes in at the bottom; the frame and an exit in
+  it stay. Only while playing. The fill may hold `glitch` and `brick`.
+- **Glitch** (`?`): wall, then dirt, `GLITCH_TICKS` (10) each, every tile on its own
+  beat (hashed from its place, spread over the whole cycle); dug as dirt it is gone.
+- **Typing cursor** (`_`): steps right through space every second tick, leaving a
+  boulder (88 in 256) or a space; at the end of its line it goes back to its home
+  column (where the cave file put it) after a pause; quiet once the exit opens.
+- **Lodestone** (`@`, the later games' gravity switch): walk into it and stones and
+  gems fall the way you pushed. Rolling, magic walls, mire, pushing (across the
+  fall) and crushing all follow the fall; awake trolls and the hero don't. GDash's
+  switch needs pots and has a delay; ours is immediate and not imported.
+
+**Picks from the later games** so far: rune keys and doors and ice flow with its
+lever (the Fens), the lodestone (the Rune Engine). Keys are counted and a door uses
+one up, as in GDash. Bombs, acid and the rest are for later worlds.
+
 ## Plans (approved 2026-10-05)
 
 **Modes**

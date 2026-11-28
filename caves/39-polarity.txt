@@ -1,0 +1,31 @@
+name: Polarity
+about: push the lodestone up and the gems fall upward, through the mire
+value: 10 15
+quota: 14 15 16 17 17
+time: 150 140 130 120 110
+seed: 107 132 197 13 99
+fill: boulder 24, diamond 3
+mire: 96
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:...................................W
+W:::...................................W
+W....wwwwww...wwwwwww...wwwwww...:::...W
+W....:     ...:      ...:     ...:@:...W
+W....      ...       ...      ...:::...W
+W....      ...       ...      .........W
+W....wssssw...wsssssw...wssssw.........W
+W....w    w...w     w...w    w.........W
+W....wddddw...wddrddw...wddddw.........W
+W....wwwwww...wwwwwww...wwwwww.........W
+W.......wwwww.........wwwwww...........W
+W.......:    .........:     .....:::...W
+W.......     .........      .....:@:...W
+W.......     .........      .....:::...W
+W.......wsssw.........wssssw...........W
+W.......w   w.........w    w...........W
+W.......wdddw.........wdrddw...........W
+W.......wwwww.........wwwwww.........X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

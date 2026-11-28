@@ -562,10 +562,10 @@ impl World {
                 El::Frost(g) => self.frost(i, g),
                 El::Mire => self.mire(i),
                 El::Flow(d) => self.flow(i, d),
-                El::Glitch(solid) => {
-                    if (self.ticks + i as u64 * 7) % GLITCH_TICKS == 0 {
-                        self.cells[i] = El::Glitch(!solid);
-                    }
+                El::Glitch(_) => {
+                    // each tile on its own beat, spread over a whole wall-and-dirt cycle
+                    let beat = ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) % (2 * GLITCH_TICKS);
+                    self.cells[i] = El::Glitch((self.ticks + beat) / GLITCH_TICKS % 2 == 0);
                 }
                 El::Cursor { home, wait } => self.cursor(i, home, wait),
                 El::Blast { stage, diamonds, rubble } => {
@@ -1958,8 +1958,9 @@ mod tests {
                 let need = w.quota;
                 line += &format!(" L{level} {need:>2}/{have:<3}");
                 // slack: a quarter more than the quota, so one lost butterfly or a
-                // crushed diamond doesn't end the cave
-                if have * 4 < need * 5 {
+                // crushed diamond doesn't end the cave (a scrolling cave brings its
+                // gems in line by line; the route bot proves those)
+                if c.scroll == 0 && have * 4 < need * 5 {
                     problems.push(format!("{} level {level}: {have} diamonds for a quota of {need}", c.name));
                 }
                 if !exit_reachable(&w) {

@@ -10,8 +10,11 @@ boulders, because some of them blink: the stone trolls are thawing, and awake
 they stomp about hurling stones. Below the moraine lie the Fens: bogs that
 swallow stones and give up gems, frost that seals every tunnel you leave, rune
 doors that want their keys, and old ice still flowing through the clan's halls.
-Twenty-eight caves and seven intermissions, five difficulty levels, a faithful
-engine for the 1984 cave-digging classic's rules, and trolls of our own.
+And under the halls the clan's rune engine is still running: caves that scroll
+up like a terminal, walls of rotten bits, a cursor typing boulders onto your
+head, and a lodestone that turns the fall. Thirty-six caves and nine
+intermissions in three worlds, five difficulty levels, a faithful engine for the
+1984 cave-digging classic's rules, and trolls of our own.
 
 ## Play
 
