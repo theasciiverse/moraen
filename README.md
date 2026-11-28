@@ -42,7 +42,8 @@ the arrows (Shift or Enter to grab). A gamepad takes the second digger; with
 two pads, one each. The exit stays open until you are both out; if one of you
 is lost the other can still bring the gems home, and it costs a man.
 
-`--mute` and `--no-music` start without sound or music. The best score is
+`--mute` and `--no-music` start without sound or music; `--seed N` starts every
+cave from the same seed, so a run can be played again exactly. The best score is
 kept in the state folder (`~/.local/state/moraen` on Linux).
 
 ## Race a rival

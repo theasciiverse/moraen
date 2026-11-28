@@ -81,7 +81,11 @@ fn main() -> io::Result<()> {
         None => {}
     }
     // cave files and folders to play: anything on the line that is not an option
-    let with_value = ["--level", "--cave", "--zoom", "--frame", "--moves", "--size", "--ppm", "--list", "--join"];
+    let with_value = ["--level", "--cave", "--zoom", "--frame", "--moves", "--size", "--ppm", "--list", "--join", "--seed"];
+    if let Some(s) = arg("--seed").and_then(|v| v.parse().ok()) {
+        let _ = SEED.set(s);
+        info!("seed {s} for every cave");
+    }
     let paths: Vec<std::path::PathBuf> = args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with('-') && !with_value.contains(&args[i - 1].as_str())).map(|(_, a)| a.into()).collect();
     if let Some(p) = arg("--list") {
         return list_caves(std::path::Path::new(p));
@@ -122,7 +126,14 @@ fn list_caves(path: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
+/// `--seed N`: every cave starts from this seed, so a run can be played again
+/// exactly (recordings, bug reports).
+static SEED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
 fn seed() -> u64 {
+    if let Some(&s) = SEED.get() {
+        return s;
+    }
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
 }
 
