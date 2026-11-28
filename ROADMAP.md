@@ -1,8 +1,9 @@
 # Roadmap
 
-Moraen is at 0.5.0 (2026-11-28): the engine is complete, the first world
-is playable, with sound, music and its title and results screens; the rest
-of the approved plan (2026-10-05) is still to build.
+Moraen is at 0.6.0 (2026-11-28): the engine is complete, the first world
+is playable, with sound, music, title and results screens; it plays
+other people's cave files and has a cave editor. The rest of the approved
+plan (2026-10-05) is still to build.
 1.0.0 is when everything below is in.
 
 ## 0.4.0: built
@@ -29,10 +30,13 @@ of the approved plan (2026-10-05) is still to build.
 - [x] The hero's idle animation: he leans on his pick, wipes his brow, his
   lamp glints
 
-## 0.6.0: other people's caves
+## 0.6.0: other people's caves (built 2026-11-28)
 
-- [ ] Import: BDCFF, GDash `.bd` and Rocks'n'Diamonds level sets
-- [ ] The cave editor, saving our own text format
+- [x] Import: BDCFF, GDash `.bd` and Rocks'n'Diamonds level sets (both
+  native level formats, and R'n'D sets holding a `.bd` file); caves that
+  need an element our engine lacks are listed with what they need
+- [x] The cave editor, saving our own text format; OTHER CAVES lists the
+  player's own caves, and any cave opens in the editor
 
 ## 0.7.0: more worlds
 

@@ -12,9 +12,10 @@ test, glyph and half-block graphics, keyboard and gamepad input, session logging
 and the first world: 20 caves and 5 intermissions of our own (the stone trolls since 2026-10-27), a start menu, cave
 cards, five difficulty levels. Proposals below approved by David on 2026-10-05. Own git repo,
 private at github.com/theasciiverse/moraen.
-Version 0.5.0 (2026-11-28): synthesised sound and music, a title screen,
-results screens, a pixel-font HUD and the hero's idle animation. What comes
-next, release by release, is in `ROADMAP.md`.
+Version 0.6.0 (2026-11-28): synthesised sound and music, a title screen,
+results screens, a pixel-font HUD and the hero's idle animation (0.5.0);
+other people's caves (BDCFF, GDash `.bd`, R'n'D level sets) and the cave
+editor (0.6.0). What comes next, release by release, is in `ROADMAP.md`.
 
 ```bash
 cargo run --release                       # play (--cave 1-20 skips the menu, --level 1-5)
@@ -22,6 +23,8 @@ cargo run --release -- --glyphs           # character graphics (--pixels: half-b
 RUST_LOG=debug cargo run --release 2>moraen.log
 cargo run -- --frame 60 --moves ..RRDD    # headless: N ticks, print the screen
 cargo run -- --frame 60 --size 320x75 --ppm out.ppm   # ... or save it as an image
+moraen caves.bd                           # play cave files (or put them in the state folder's caves/)
+moraen --list some/folder                 # what the importer makes of them, without playing
 cargo test
 python3 tools/design_world1.py            # redraw the first world's caves
 ```
@@ -29,8 +32,9 @@ python3 tools/design_world1.py            # redraw the first world's caves
 Code: `src/engine.rs` (the tick, all rules, tests), `src/cave.rs` (cave format),
 `src/glyph.rs` (glyph mode), `src/pixel.rs` (pixel mode, the hero's poses), `src/font.rs` (3x5
 pixel font), `src/audio.rs` and `src/music.rs` (all sound, synthesised), `src/save.rs` (state
-folder: best score), `src/input.rs`, `src/main.rs` (session: lives, score, levels, HUD, title
-and results screens).
+folder: best score), `src/import.rs` (BDCFF, GDash `.bd`, R'n'D), `src/browse.rs` (OTHER
+CAVES), `src/editor.rs` (the cave editor), `src/input.rs`, `src/main.rs` (session: lives,
+score, levels, HUD, title and results screens).
 
 ## Name
 
@@ -278,11 +282,21 @@ vaults); the text files are what the game loads and can be edited by hand.
 - **Campaign**: our own caves in worlds, each world introducing its elements the
   uXo way (alone first, then paired, then mixed), with intermissions between worlds
   and five difficulty levels per cave.
-- **Import**: plays cave files the player already has: BDCFF, GDash `.bd`, R'n'D
-  level sets. Tens of thousands of caves on day one without shipping any of them.
+- **Import** (built 2026-11-28, `src/import.rs`): plays cave files the player already
+  has: BDCFF, GDash `.bd`, R'n'D level sets. Tens of thousands of caves on day one
+  without shipping any of them. Read where they lie (state folder `caves/`, or paths
+  on the command line), drawn out per level with the C64 fill as GDash draws it
+  (checked: BD1's first cave comes out as GDash draws it). Our engine is BD1's, so
+  caves needing other elements are listed with the reason and skipped: over GDash's
+  31 bundled `.bd` files the commonest are expanding walls, slime and the voodoo doll,
+  so those are the elements worth adding first. GDash's Maze and RandomFill objects
+  use GLib's generator and are not drawn. R'n'D's Emerald Mine and Supaplex native
+  files are not read.
 - **Co-op**: two diggers in one cave (pads first), shared quota. BD never had it.
 - **Race** over iroh: same cave and seed side by side, first out wins.
-- **Editor**: in-terminal cave editor that saves our own text format.
+- **Editor** (built 2026-11-28, `src/editor.rs`): in-terminal cave editor that saves
+  our own text format to the state folder's `caves/` (file named from the cave's
+  name), test-play, settings checked by the cave parser itself.
 
 **Elements beyond BD1**, own names and looks: slime and expanding wall (BD2), then
 picks from the later games in the research note (section 3): keys and doors,
@@ -346,7 +360,7 @@ pad becoming its own player comes with co-op.
 3. **First world**: 16 caves plus intermissions, difficulty levels (done
    2026-10-05, with a text start menu and cave cards); a proper title screen and
    results screens still to come.
-4. **Import** (BDCFF, `.bd`, R'n'D) and the editor.
+4. **Import** (BDCFF, `.bd`, R'n'D) and the editor (done 2026-11-28).
 5. Co-op, race over iroh, later elements, terminal worlds.
 
 ## Open questions
