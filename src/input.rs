@@ -77,6 +77,9 @@ pub struct Input {
     pub zoom_auto: bool,
     /// `G`: switch between character and half-block graphics.
     pub toggle_gfx: bool,
+    /// `M`: sound on and off; `N`: music on and off.
+    pub mute: bool,
+    pub music: bool,
     #[cfg(feature = "gamepad")]
     gilrs: Option<gilrs::Gilrs>,
 }
@@ -129,6 +132,8 @@ impl Input {
             zoom: 0,
             zoom_auto: false,
             toggle_gfx: false,
+            mute: false,
+            music: false,
             #[cfg(feature = "gamepad")]
             gilrs,
         }
@@ -184,6 +189,8 @@ impl Input {
             KeyCode::Char('-') if press => self.zoom -= 1,
             KeyCode::Char('0') if press => self.zoom_auto = true,
             KeyCode::Char('g' | 'G') if press => self.toggle_gfx = true,
+            KeyCode::Char('m' | 'M') if press => self.mute = true,
+            KeyCode::Char('n' | 'N') if press => self.music = true,
             _ => {}
         }
     }

@@ -12,12 +12,15 @@
 //! ticks (moves `U D L R`, `.` to wait, lowercase to snap) and prints the screen as
 //! text, or writes it as an image (one pixel per half-block).
 
+mod audio;
 mod cave;
 mod engine;
 mod glyph;
 mod input;
+mod music;
 mod pixel;
 
+use audio::{Audio, Sfx};
 use cave::Cave;
 use engine::{Cmd, Dir, Event, Phase, World};
 use glyph::Camera;
@@ -68,7 +71,8 @@ fn main() -> io::Result<()> {
         let size = arg("--size").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
         return frame_dump(n.parse().unwrap_or(0), arg("--moves").unwrap_or(""), cave.unwrap_or(0), level, size.unwrap_or((80, 24)), (gfx, zoom), arg("--ppm"));
     }
-    run(cave, level, (gfx, zoom))
+    let audio = Audio::new(flag("--mute"), flag("--no-music"));
+    run(cave, level, (gfx, zoom), audio)
 }
 
 fn seed() -> u64 {
@@ -127,6 +131,8 @@ struct Session {
     paused: bool,
     acc_ms: f32,
     toast: Option<(String, u32)>,
+    /// Effects asked for since the frame loop last played them.
+    sounds: Vec<Sfx>,
 }
 
 impl Session {
@@ -165,6 +171,7 @@ impl Session {
             paused: false,
             acc_ms: 0.0,
             toast: None,
+            sounds: Vec::new(),
         };
         s.start(seed);
         s.state = State::Card(CARD_FRAMES);
@@ -185,6 +192,7 @@ impl Session {
         if self.cave.intermission && self.lives < MAX_LIVES {
             self.lives += 1;
             self.toast = Some(("BONUS LIFE".into(), 120));
+            self.sounds.push(Sfx::ExtraLife);
             info!("bonus life for the intermission: {}", self.lives);
         }
     }
@@ -220,6 +228,8 @@ impl Session {
     fn tick(&mut self, cmd: Cmd) {
         let before = self.world.phase;
         self.world.tick(cmd);
+        let extra = self.world.diamonds > self.world.quota;
+        self.sounds.extend(self.world.events.iter().filter_map(|&e| audio::sfx_for(e, extra)));
         for &e in &self.world.events {
             match e {
                 Event::Push | Event::Dig | Event::BoulderLand | Event::DiamondLand | Event::MagicPass | Event::BoulderStart => {
@@ -245,6 +255,7 @@ impl Session {
             if self.lives < MAX_LIVES {
                 self.lives += 1;
                 self.toast = Some(("EXTRA LIFE".into(), 90));
+                self.sounds.push(Sfx::ExtraLife);
                 info!("extra life: {}", self.lives);
             }
         }
@@ -255,6 +266,9 @@ impl Session {
         if self.world.time_left > 0 {
             self.world.time_left -= 1;
             self.world.score += self.level;
+            if self.world.time_left % 2 == 0 {
+                self.sounds.push(Sfx::Bonus);
+            }
             self.score_changed();
             return;
         }
@@ -272,6 +286,7 @@ impl Session {
         self.lives = self.lives.saturating_sub(1);
         if self.lives == 0 {
             self.state = State::GameOver;
+            self.sounds.push(Sfx::GameOver);
             info!("game over, score {}", self.score);
         } else {
             info!("retry, {} lives left", self.lives);
@@ -340,6 +355,9 @@ impl Session {
 
     fn menu_input(&mut self, input: &mut Input) {
         let (dir, go) = input.take_menu();
+        if dir.is_some() {
+            self.sounds.push(Sfx::MenuMove);
+        }
         match dir {
             Some(Dir::Up) => self.menu_start = (self.menu_start + cave::STARTS.len() - 1) % cave::STARTS.len(),
             Some(Dir::Down) => self.menu_start = (self.menu_start + 1) % cave::STARTS.len(),
@@ -352,6 +370,7 @@ impl Session {
             info!("new game at {} level {}", cave::label(cave::STARTS[start]), level);
             *self = Session::new(cave::STARTS[start], level, seed());
             (self.gfx, self.zoom, self.menu_start, self.menu_level) = (gfx, zoom, start, level);
+            self.sounds.push(Sfx::MenuGo);
         }
     }
 
@@ -486,7 +505,7 @@ impl Session {
             (_, Phase::Dead) if w.can_retry() => Some(("press any key".into(), amber)),
             _ => self.toast.as_ref().map(|(t, _)| (t.clone(), amber)),
         };
-        let line = msg.unwrap_or_else(|| ("arrows/WASD dig   Shift+dir or Space snap   G graphics   +/- zoom   P pause   Esc quit".into(), dim));
+        let line = msg.unwrap_or_else(|| ("arrows/WASD dig   Shift+dir or Space snap   G graphics   +/- zoom   M sound   N music   P pause   Esc quit".into(), dim));
         let lx = x0 + cave_area.width.saturating_sub(line.0.chars().count() as u16) / 2;
         if msg_y < area.y + area.height {
             buf.set_string(lx.max(area.x), msg_y, &line.0, line.1);
@@ -559,6 +578,27 @@ impl Session {
         (self.pcam.0.round() as i32, self.pcam.1.round() as i32)
     }
 
+    /// What the music should be doing this frame.
+    fn music_ctrl(&self) -> music::Ctrl {
+        let w = &self.world;
+        let mode = match self.state {
+            State::Menu => music::Mode::Title,
+            State::Card(_) | State::Playing => music::Mode::Cave,
+            State::Bonus => music::Mode::Cleared,
+            State::GameOver => music::Mode::GameOver,
+        };
+        let live = self.state == State::Playing && w.phase == Phase::Playing;
+        music::Ctrl {
+            mode,
+            urgency: if live && w.time_left <= 10 { (11 - w.time_left) as f32 / 11.0 } else { 0.0 },
+            magic: live && w.magic == engine::MagicState::Active,
+            amoeba: live && w.cells.contains(&engine::El::Amoeba),
+            open: w.exit_open(),
+            paused: self.paused,
+            muted: false,
+        }
+    }
+
     fn snapshot_log(&self) {
         let w = &self.world;
         debug!(
@@ -587,7 +627,7 @@ fn centred(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(x, y, w.min(area.width), h.min(area.height - 2))
 }
 
-fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>)) -> io::Result<()> {
+fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut audio: Audio) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let kitty = supports_keyboard_enhancement().unwrap_or(false);
     if kitty {
@@ -621,6 +661,8 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>)) -> io:
                 break Ok(());
             }
             session.to_menu();
+            // a Space or Enter pressed in the cave must not start a new game at once
+            input.take_menu();
         }
         if std::mem::take(&mut input.pause) && session.state == State::Playing {
             session.paused = !session.paused;
@@ -634,6 +676,14 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>)) -> io:
             session.snap_cam = true;
             info!("graphics auto");
         }
+        if std::mem::take(&mut input.mute) {
+            audio.toggle_mute();
+            session.toast = Some((if audio.muted { "SOUND OFF" } else { "SOUND ON" }.into(), 60));
+        }
+        if std::mem::take(&mut input.music) {
+            audio.toggle_music();
+            session.toast = Some((if audio.no_music { "MUSIC OFF" } else { "MUSIC ON" }.into(), 60));
+        }
         if std::mem::take(&mut input.toggle_gfx) {
             session.toggle_gfx(room.0, room.1);
         }
@@ -644,6 +694,10 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>)) -> io:
         let dt = now.duration_since(last);
         last = now;
         session.frame(dt, &mut input);
+        for s in std::mem::take(&mut session.sounds) {
+            audio.play(s);
+        }
+        audio.music(session.music_ctrl());
         if now.duration_since(last_log) >= Duration::from_millis(500) {
             last_log = now;
             session.snapshot_log();
