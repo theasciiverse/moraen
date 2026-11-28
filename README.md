@@ -45,6 +45,18 @@ is lost the other can still bring the gems home, and it costs a man.
 `--mute` and `--no-music` start without sound or music. The best score is
 kept in the state folder (`~/.local/state/moraen` on Linux).
 
+## Race a rival
+
+RACE A RIVAL on the title screen races someone else, on your network or
+anywhere: the same cave from the same seed, side by side, and the first one out
+through the doors wins. The host picks the start and level on the title screen
+and hosts; a rival on the same network finds the race under JOIN A RACE ON THE
+LAN, anyone else pastes the host's invite ticket under JOIN BY TICKET (Y copies
+it on the host's screen). Your cave is on the left and your rival's on the
+right, played as they play it. Dying costs no man in a race, only time: the
+cave starts again and the race clock keeps running. After each race the host
+sends the next cave. `moraen --host` and `moraen --join TICKET` go straight in.
+
 ## Other people's caves
 
 Moraen also plays cave files you already have: BDCFF files, GDash's `.bd`

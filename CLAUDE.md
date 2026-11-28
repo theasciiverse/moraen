@@ -17,8 +17,9 @@ results screens, a pixel-font HUD and the hero's idle animation (0.5.0);
 other people's caves (BDCFF, GDash `.bd`, R'n'D level sets) and the cave
 editor (0.6.0). Version 0.7.0 (2026-11-28): two more worlds, the Fens and the
 Rune Engine, with the later games' picks and the terminal elements, every new cave
-won at every level by the route bot. What comes next, release by release, is in
-`ROADMAP.md`.
+won at every level by the route bot. Version 0.8.0 (2026-11-28): two players,
+co-op (two diggers in one cave) and a race over iroh. What comes next, release by
+release, is in `ROADMAP.md`.
 
 ```bash
 cargo run --release                       # play (--cave 1-20 skips the menu, --level 1-5)
@@ -37,8 +38,10 @@ campaign's worlds), `src/bot.rs` (the route bot, tests only),
 `src/glyph.rs` (glyph mode), `src/pixel.rs` (pixel mode, the hero's poses), `src/font.rs` (3x5
 pixel font), `src/audio.rs` and `src/music.rs` (all sound, synthesised), `src/save.rs` (state
 folder: best score), `src/import.rs` (BDCFF, GDash `.bd`, R'n'D), `src/browse.rs` (OTHER
-CAVES), `src/editor.rs` (the cave editor), `src/input.rs`, `src/main.rs` (session: lives,
-score, levels, HUD, title and results screens).
+CAVES), `src/editor.rs` (the cave editor), `src/input.rs` (keys and pads, two seats),
+`src/race.rs` (a race: the rival's copy, the verdict), `src/proto.rs`, `src/net.rs`
+and `src/lan.rs` (iroh and the LAN beacon, from SIGPIPE), `src/main.rs` (session:
+lives, score, levels, HUD, title and results screens, the race's screens).
 
 ## Name
 
@@ -370,8 +373,24 @@ one up, as in GDash. Bombs, acid and the rest are for later worlds.
   so those are the elements worth adding first. GDash's Maze and RandomFill objects
   use GLib's generator and are not drawn. R'n'D's Emerald Mine and Supaplex native
   files are not read.
-- **Co-op**: two diggers in one cave (pads first), shared quota. BD never had it.
-- **Race** over iroh: same cave and seed side by side, first out wins.
+- **Co-op** (built 2026-11-28): two diggers in one cave, shared quota, gems, keys
+  and clock. BD never had it. The second (`El::Player(1)`, sea-green helmet) hatches
+  beside the first, or out of the inbox once the first has left it. The exit stays
+  open until both are out; a digger lost on the way leaves the other digging, and
+  costs a man if the cave is won; the clock running out with one out still wins
+  (the other is lost). Keys: WASD (Shift or Space snaps) and the arrows (Shift or
+  Enter); a lone pad takes the second digger, two pads one each
+  (`input::pad_seat`). The view keeps both in sight (`World::focus`).
+- **Race** over iroh (built 2026-11-28): same cave and seed side by side, first out
+  wins. Each side sends the commands it played, a byte a tick (`race::encode_cmd`,
+  `RESTART` where the cave began again), and plays the rival's on its own copy of
+  their cave; `World::digest` (FNV over the state, the same on every machine) is
+  sent once a second and a mismatch is logged. The race clock is ticks, so the
+  verdict (`race::verdict`) is the same on both sides whatever the clocks or the
+  network do; it comes as soon as it is certain. Dying costs time, not a man. The
+  host starts at the menu's start and level and sends the next cave after each
+  race. LAN beacon on UDP 31462 (`MORAEN-LAN-1`), tickets start `moraen`, ALPN
+  `moraen/1`. `--host`, `--join TICKET`.
 - **Editor** (built 2026-11-28, `src/editor.rs`): in-terminal cave editor that saves
   our own text format to the state folder's `caves/` (file named from the cave's
   name), test-play, settings checked by the cave parser itself.
@@ -425,8 +444,9 @@ zone. Graphics switch: `--glyphs` or `--pixels` on the command line (default: au
 Gamepads are first-class (David's rule from uXo): stick and d-pad move, any face
 button snaps; keyboard WASD or arrows, snap with Shift+direction (works in every
 terminal) or Space/Enter (held with the kitty protocol, otherwise it arms one snap).
-`src/input.rs` is a one-player cut of uXo's (gilrs, SDL-mapped devices only); every
-pad becoming its own player comes with co-op.
+`src/input.rs` started as a one-player cut of uXo's (gilrs, SDL-mapped devices only);
+with co-op it has two seats (WASD and Space, the arrows and Enter) and pads take
+seats in the order they first speak.
 
 ## Simulation and logging
 
@@ -446,7 +466,8 @@ pad becoming its own player comes with co-op.
    2026-10-05, with a text start menu and cave cards); a proper title screen and
    results screens still to come.
 4. **Import** (BDCFF, `.bd`, R'n'D) and the editor (done 2026-11-28).
-5. Co-op, race over iroh, later elements, terminal worlds.
+5. Co-op and the race over iroh (done 2026-11-28); later elements and terminal
+   worlds (done 2026-11-28).
 
 ## Open questions
 

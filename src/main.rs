@@ -23,8 +23,12 @@ mod font;
 mod glyph;
 mod import;
 mod input;
+mod lan;
 mod music;
+mod net;
 mod pixel;
+mod proto;
+mod race;
 mod save;
 
 use audio::{Audio, Sfx};
@@ -33,6 +37,7 @@ use engine::{Cmd, Dir, Event, Phase, World};
 use glyph::Camera;
 use input::Input;
 use pixel::Zoom;
+use race::{Race, Stage, Verdict};
 use log::{debug, info};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{self, Event as TermEvent, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
@@ -76,7 +81,7 @@ fn main() -> io::Result<()> {
         None => {}
     }
     // cave files and folders to play: anything on the line that is not an option
-    let with_value = ["--level", "--cave", "--zoom", "--frame", "--moves", "--size", "--ppm", "--list"];
+    let with_value = ["--level", "--cave", "--zoom", "--frame", "--moves", "--size", "--ppm", "--list", "--join"];
     let paths: Vec<std::path::PathBuf> = args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with('-') && !with_value.contains(&args[i - 1].as_str())).map(|(_, a)| a.into()).collect();
     if let Some(p) = arg("--list") {
         return list_caves(std::path::Path::new(p));
@@ -88,7 +93,13 @@ fn main() -> io::Result<()> {
         return frame_dump(n.parse().unwrap_or(0), arg("--moves").unwrap_or(""), cave.unwrap_or(0), level, size.unwrap_or((80, 24)), (gfx, zoom), arg("--ppm"));
     }
     let audio = Audio::new(flag("--mute"), flag("--no-music"));
-    run(cave, level, (gfx, zoom), audio, browse_first)
+    // a race straight from the command line: host one, or join by ticket
+    let begin = match arg("--join") {
+        Some(t) => Begin::Join(t.to_string()),
+        None if flag("--host") => Begin::Host,
+        None => Begin::Menu,
+    };
+    run(cave, level, (gfx, zoom), audio, browse_first, begin)
 }
 
 /// `--list PATH`: what Moraen makes of the cave files there, without playing.
@@ -140,6 +151,10 @@ enum State {
     /// Drawing a cave in the editor.
     Edit,
     GameOver,
+    /// Setting up a race: hosting, browsing the LAN, a ticket, waiting.
+    Lobby,
+    /// Out of the race (or beaten): the verdict, the next race.
+    RaceOver,
 }
 
 /// Frames the results of a cleared cave stay up.
@@ -163,7 +178,7 @@ WWWWWWWWWWWWWWWWWWWWWWWW
 ";
 
 /// The start menu's rows after the worlds' starts.
-const MENU_MORE: [&str; 3] = ["OTHER CAVES", "MAKE A CAVE", "DIGGERS"];
+const MENU_MORE: [&str; 4] = ["OTHER CAVES", "MAKE A CAVE", "DIGGERS", "RACE A RIVAL"];
 
 /// Frames a cave's name card stays up (a press skips it).
 const CARD_FRAMES: u32 = 110;
@@ -215,6 +230,12 @@ struct Session {
     /// Two diggers in each cave (co-op), and the menu's choice of it.
     coop: bool,
     menu_coop: bool,
+    /// A race against a rival over the network, from its lobby on.
+    race: Option<Box<Race>>,
+    /// The view of the rival's cave.
+    rival_cam: Camera,
+    /// Text for the terminal's clipboard (the race ticket), for the frame loop.
+    copy: Option<String>,
 }
 
 impl Session {
@@ -273,6 +294,9 @@ impl Session {
             testing: None,
             coop: false,
             menu_coop: false,
+            race: None,
+            rival_cam: Camera::default(),
+            copy: None,
         };
         s.start(seed);
         s.state = State::Card(CARD_FRAMES);
@@ -360,7 +384,10 @@ impl Session {
             info!("phase {:?} -> {:?}", before, self.world.phase);
         }
         self.score_changed();
-        if self.world.phase == Phase::Won {
+        if self.world.phase == Phase::Won && self.race.is_some() {
+            self.state = State::RaceOver;
+            info!("out of the race's cave");
+        } else if self.world.phase == Phase::Won {
             self.state = State::Bonus;
             // in a game for two, a digger lost on the way costs a man
             let lost = self.world.lost();
@@ -430,6 +457,7 @@ impl Session {
 
     fn frame(&mut self, dt: Duration, input: &mut Input) {
         input.coop = self.coop;
+        self.race_poll();
         if let Some((_, n)) = &mut self.toast {
             *n = n.saturating_sub(1);
             if *n == 0 {
@@ -485,13 +513,42 @@ impl Session {
                 return;
             }
             State::Bonus => return self.bonus(),
+            State::Lobby => {
+                let (dir, go) = input.take_menu();
+                return self.lobby_nav(dir, go);
+            }
+            State::RaceOver => {
+                if pressed {
+                    input.take_menu();
+                    self.next_race();
+                }
+                return;
+            }
             State::Playing => {}
+        }
+        if let Some(r) = &self.race
+            && !r.go
+        {
+            // the card is read; the clock waits for the rival
+            if let Some(r) = &mut self.race {
+                r.ready();
+            }
+            input.take_menu();
+            return;
         }
         if self.paused {
             return;
         }
         self.lift_curtain();
         if self.world.can_retry() && pressed {
+            if let Some(r) = &mut self.race {
+                // a race never ends in death: the same cave again, the clock running
+                r.restarted();
+                let seed = r.seed;
+                self.start(seed);
+                self.curtain_round = CURTAIN_ROUNDS + 1;
+                return;
+            }
             return self.retry();
         }
         self.acc_ms += dt.as_secs_f32() * 1000.0;
@@ -505,6 +562,208 @@ impl Session {
                 debug!("tick {} cmds {:?}", self.world.ticks, cmds);
             }
             self.tick_all(cmds);
+            if let Some(r) = &mut self.race {
+                r.played(cmds[0], &self.world);
+                if r.result == Some(Verdict::Lost) && self.state == State::Playing {
+                    info!("beaten to the exit");
+                    self.state = State::RaceOver;
+                }
+            }
+        }
+        if let Some(r) = &mut self.race {
+            r.flush(&self.world, false);
+        }
+    }
+
+    // ------------------------------------------------------------------- race
+
+    /// RACE A RIVAL on the menu: the race's first screen.
+    fn open_race(&mut self) {
+        self.race = Some(Box::new(Race::choose()));
+        self.state = State::Lobby;
+    }
+
+    /// The cave the host races on first: the menu's start, at the menu's level.
+    fn race_cave(&self) -> usize {
+        cave::STARTS.get(self.menu_start).copied().unwrap_or(0)
+    }
+
+    /// Network events, every frame while there is a race; a race the host
+    /// started is set up here.
+    fn race_poll(&mut self) {
+        let Some(r) = &mut self.race else { return };
+        let mut started = None;
+        while let Some(e) = r.poll() {
+            if let Some(s) = r.on_event(e) {
+                started = Some(s);
+            }
+        }
+        r.refresh();
+        if matches!(r.stage, Stage::Waiting | Stage::Racing) {
+            r.keep_up();
+        }
+        // the host starts the first race as soon as the rival is in
+        if r.host && r.stage == Stage::Waiting && r.round == 0 {
+            let (index, level) = (self.race_cave(), self.menu_level);
+            let c = cave::load(index);
+            let seed = seed();
+            if let Some(r) = &mut self.race {
+                r.host_start(index, &c, level, seed);
+            }
+            return self.race_world(index, level, seed);
+        }
+        if let Some((round, index, level, seed)) = started {
+            let index = index % cave::FILES.len();
+            let c = cave::load(index);
+            if let Some(r) = &mut self.race {
+                r.begin(round, index, &c, level, seed);
+            }
+            self.race_world(index, level, seed);
+        }
+        // beaten while still digging
+        if self.state == State::Playing && self.race.as_ref().is_some_and(|r| r.result.is_some() && r.mine.is_none()) {
+            info!("beaten to the exit");
+            self.state = State::RaceOver;
+        }
+    }
+
+    /// Set up my cave for a race.
+    fn race_world(&mut self, index: usize, level: u32, seed: u64) {
+        self.set = None;
+        self.coop = false;
+        self.paused = false;
+        self.index = index;
+        self.cave = cave::load(index);
+        self.level = level;
+        // a race keeps no score between caves: each cave starts as the rival's copy does
+        self.score = 0;
+        self.start(seed);
+        self.rival_cam = Camera::default();
+        self.state = State::Card(CARD_FRAMES);
+    }
+
+    /// After a race: the host starts the next cave; the guest waits for it.
+    fn next_race(&mut self) {
+        let Some(r) = &mut self.race else { return };
+        if r.result.is_none() || !r.host || r.rival_left {
+            return;
+        }
+        let index = (r.cave + 1) % cave::FILES.len();
+        let (level, seed) = (r.level, seed());
+        let c = cave::load(index);
+        r.host_start(index, &c, level, seed);
+        self.race_world(index, level, seed);
+    }
+
+    /// Moving and choosing in the lobby (keys and pads alike).
+    fn lobby_nav(&mut self, dir: Option<Dir>, go: bool) {
+        let Some(r) = &mut self.race else { return };
+        if dir.is_some() {
+            self.sounds.push(Sfx::MenuMove);
+        }
+        match r.stage {
+            Stage::Choose => {
+                match dir {
+                    Some(Dir::Up) => r.choice = (r.choice + 2) % 3,
+                    Some(Dir::Down) => r.choice = (r.choice + 1) % 3,
+                    _ => {}
+                }
+                if go {
+                    self.sounds.push(Sfx::MenuGo);
+                    match r.choice {
+                        0 => r.start_hosting(),
+                        1 => r.start_browsing(),
+                        _ => r.start_ticket(),
+                    }
+                }
+            }
+            Stage::Browsing => {
+                match dir {
+                    Some(Dir::Up) => r.pick = r.pick.saturating_sub(1),
+                    Some(Dir::Down) => r.pick = (r.pick + 1).min(r.found.len().saturating_sub(1)),
+                    _ => {}
+                }
+                if go && !r.found.is_empty() {
+                    self.sounds.push(Sfx::MenuGo);
+                    r.join_picked();
+                }
+            }
+            Stage::Gone if go => {
+                **r = Race::choose();
+            }
+            _ => {}
+        }
+    }
+
+    /// A key in the lobby, as typed: the ticket's text, `Y` to copy the
+    /// host's ticket, `T` for a ticket from the LAN list. False when the key is
+    /// for the ordinary controls.
+    fn lobby_key(&mut self, k: event::KeyEvent) -> bool {
+        use event::KeyCode;
+        let Some(r) = &mut self.race else { return false };
+        if k.kind == event::KeyEventKind::Release {
+            return matches!(r.stage, Stage::Ticket);
+        }
+        match (r.stage, k.code) {
+            (Stage::Ticket, KeyCode::Esc) => {
+                r.stage = Stage::Choose;
+                r.note.clear();
+                true
+            }
+            (Stage::Ticket, KeyCode::Enter) => {
+                let t = r.typed.clone();
+                if r.join_ticket(&t) {
+                    self.sounds.push(Sfx::MenuGo);
+                }
+                true
+            }
+            (Stage::Ticket, KeyCode::Backspace) => {
+                r.typed.pop();
+                true
+            }
+            (Stage::Ticket, KeyCode::Char(c)) if !k.modifiers.contains(event::KeyModifiers::CONTROL) => {
+                if r.typed.len() < 2000 && !c.is_control() {
+                    r.typed.push(c);
+                }
+                true
+            }
+            (Stage::Ticket, _) => true,
+            (Stage::Hosting | Stage::Waiting, KeyCode::Char('y' | 'Y')) if r.ticket.is_some() => {
+                self.copy = r.ticket.clone();
+                self.toast = Some(("TICKET COPIED".into(), 90));
+                info!("race: ticket copied to the clipboard");
+                true
+            }
+            (Stage::Browsing, KeyCode::Char('t' | 'T')) => {
+                r.start_ticket();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Pasted text (bracketed paste) into the ticket box.
+    fn lobby_paste(&mut self, text: &str) {
+        if let Some(r) = &mut self.race
+            && r.stage == Stage::Ticket
+        {
+            r.typed.extend(text.chars().filter(|c| !c.is_control()));
+            info!("race: {} characters pasted", text.len());
+        }
+    }
+
+    /// Esc in the lobby: back a step, or out to the menu.
+    fn lobby_back(&mut self) {
+        match self.race.as_mut().map(|r| r.stage) {
+            Some(Stage::Browsing | Stage::Gone) => {
+                if let Some(r) = &mut self.race {
+                    **r = Race::choose();
+                }
+            }
+            _ => {
+                info!("race: left");
+                self.to_menu();
+            }
         }
     }
 
@@ -620,7 +879,7 @@ impl Session {
         if dir.is_some() {
             self.sounds.push(Sfx::MenuMove);
         }
-        // the worlds' starts, then OTHER CAVES, MAKE A CAVE and DIGGERS
+        // the worlds' starts, then OTHER CAVES, MAKE A CAVE, DIGGERS and RACE
         let rows = cave::STARTS.len() + MENU_MORE.len();
         match dir {
             Some(Dir::Up) => self.menu_start = (self.menu_start + rows - 1) % rows,
@@ -642,6 +901,10 @@ impl Session {
             self.menu_coop = !self.menu_coop;
             info!("diggers: {}", if self.menu_coop { 2 } else { 1 });
             return;
+        }
+        if go && self.menu_start == cave::STARTS.len() + 3 {
+            self.sounds.push(Sfx::MenuGo);
+            return self.open_race();
         }
         if go {
             let (gfx, zoom, start, level, coop) = (self.gfx, self.zoom, self.menu_start, self.menu_level, self.menu_coop);
@@ -736,6 +999,206 @@ impl Session {
         line(buf, y + n + more + 5, "G graphics   M sound   N music   Esc quit", dim);
     }
 
+    /// The race's lobby: host or join, the ticket, the LAN's races, waiting.
+    fn draw_lobby(&mut self, area: Rect, buf: &mut Buffer) {
+        self.frames += 1;
+        let Some(r) = &self.race else { return };
+        let amber = Style::new().fg(AMBER).add_modifier(Modifier::BOLD);
+        let green = Style::new().fg(GREEN);
+        let dim = Style::new().fg(DIM);
+        let mut lines: Vec<(String, Style)> = vec![("RACE A RIVAL".into(), amber), (String::new(), dim)];
+        let cave = cave::load(self.race_cave());
+        match r.stage {
+            Stage::Choose => {
+                lines.push(("the same cave from the same seed, side by side: first out wins".into(), dim));
+                lines.push((String::new(), dim));
+                for (k, label) in ["HOST A RACE", "JOIN A RACE ON THE LAN", "JOIN BY TICKET"].iter().enumerate() {
+                    let sel = k == r.choice;
+                    lines.push((format!("{} {:<24} {}", if sel { ">" } else { " " }, label, if sel { "<" } else { " " }), if sel { amber } else { green }));
+                }
+                lines.push((String::new(), dim));
+                lines.push((format!("the host races from {} {} at level {}", cave::label(self.race_cave()), cave.name.to_uppercase(), self.menu_level), dim));
+                lines.push(("(pick the start and level on the title screen)".into(), dim));
+            }
+            Stage::Hosting => {
+                lines.push((format!("{} at level {}", cave.name.to_uppercase(), self.menu_level), green));
+                lines.push((r.note.clone(), dim));
+                lines.push((String::new(), dim));
+                match &r.ticket {
+                    Some(t) => {
+                        lines.push(("a rival on this network finds the race under JOIN A RACE ON THE LAN;".into(), dim));
+                        lines.push(("anyone else pastes this ticket under JOIN BY TICKET:".into(), dim));
+                        lines.push((String::new(), dim));
+                        let width = (area.width as usize).saturating_sub(8).clamp(20, 64);
+                        let chars: Vec<char> = t.chars().collect();
+                        for chunk in chars.chunks(width) {
+                            lines.push((chunk.iter().collect(), Style::new().fg(Color::Rgb(90, 230, 255))));
+                        }
+                        lines.push((String::new(), dim));
+                        lines.push(("Y copies it to the clipboard".into(), dim));
+                    }
+                    None => lines.push(("making an invite ticket...".into(), dim)),
+                }
+            }
+            Stage::Browsing => {
+                lines.push(("races on this network".into(), green));
+                lines.push((String::new(), dim));
+                if r.found.is_empty() {
+                    lines.push(("none yet: looking...".into(), dim));
+                }
+                for (k, f) in r.found.iter().enumerate() {
+                    let sel = k == r.pick;
+                    let busy = if f.beacon.in_game { "  (racing)" } else { "" };
+                    lines.push((format!("{} {:<24}{busy} {}", if sel { ">" } else { " " }, f.beacon.name, if sel { "<" } else { " " }), if sel { amber } else { green }));
+                }
+                lines.push((String::new(), dim));
+                lines.push(("T to paste a ticket instead".into(), dim));
+                lines.push((r.note.clone(), amber));
+            }
+            Stage::Ticket => {
+                lines.push(("paste or type the host's ticket, then Enter".into(), green));
+                lines.push((String::new(), dim));
+                let width = (area.width as usize).saturating_sub(8).clamp(20, 64);
+                let chars: Vec<char> = r.typed.chars().collect();
+                if chars.is_empty() {
+                    lines.push(("_".into(), amber));
+                }
+                for chunk in chars.chunks(width) {
+                    lines.push((chunk.iter().collect(), Style::new().fg(Color::Rgb(90, 230, 255))));
+                }
+                lines.push((String::new(), dim));
+                lines.push((r.note.clone(), amber));
+            }
+            Stage::Joining | Stage::Waiting => {
+                lines.push((r.note.clone(), green));
+                if let Some(n) = &r.rival {
+                    lines.push((format!("racing {n}"), amber));
+                }
+            }
+            Stage::Racing => lines.push(("the race is on".into(), green)),
+            Stage::Gone => {
+                lines.push((r.note.clone(), amber));
+                lines.push((String::new(), dim));
+                lines.push(("Enter to try again".into(), dim));
+            }
+        }
+        if let Some((t, _)) = &self.toast {
+            lines.push((String::new(), dim));
+            lines.push((t.clone(), amber));
+        }
+        lines.push((String::new(), dim));
+        lines.push(("up/down choose   Enter go   Esc back".into(), dim));
+        let top = area.y + area.height.saturating_sub(lines.len() as u16) / 2;
+        for (k, (t, st)) in lines.iter().enumerate() {
+            let y = top + k as u16;
+            if y >= area.y + area.height {
+                break;
+            }
+            let x = area.x + area.width.saturating_sub(t.chars().count() as u16) / 2;
+            buf.set_string(x, y, t, *st);
+        }
+    }
+
+    /// A race: my cave on the left, the rival's (as they played it) on the
+    /// right, the race clock, and the verdict when it comes.
+    fn draw_race(&mut self, area: Rect, buf: &mut Buffer) {
+        let right_w = (area.width * 2 / 5).max(24).min(area.width / 2);
+        let left = Rect::new(area.x, area.y, area.width - right_w, area.height);
+        let right = Rect::new(area.x + left.width, area.y, right_w, area.height);
+        self.draw_play(left, buf);
+        let dim = Style::new().fg(DIM);
+        for y in right.y..right.y + right.height {
+            buf.set_string(right.x, y, "│", dim);
+        }
+        let panel = Rect::new(right.x + 1, right.y, right.width.saturating_sub(1), right.height);
+        self.draw_rival(panel, buf);
+        if self.state == State::RaceOver {
+            self.draw_race_result(area, buf);
+        }
+    }
+
+    fn draw_rival(&mut self, area: Rect, buf: &mut Buffer) {
+        let Some(r) = &self.race else { return };
+        let amber = Style::new().fg(AMBER).add_modifier(Modifier::BOLD);
+        let green = Style::new().fg(GREEN);
+        let dim = Style::new().fg(DIM);
+        let secs = |ticks: u64| ticks as f32 * self.world.tick_ms as f32 / 1000.0;
+        buf.set_string(area.x + 1, area.y, format!("{}", r.rival_name().to_uppercase()), amber);
+        let Some(w) = &r.rival_world else { return };
+        let hud = format!("<> {:02}/{:02} TIME {:03}", w.diamonds, w.quota, w.time_left);
+        let hx = (area.x + area.width).saturating_sub(hud.len() as u16 + 1);
+        if hx > area.x + r.rival_name().chars().count() as u16 + 2 {
+            buf.set_string(hx, area.y, &hud, if w.exit_open() { amber } else { Style::new().fg(Color::Rgb(90, 230, 255)) });
+        }
+        let room_h = area.height.saturating_sub(3) as usize;
+        let view_w = (area.width as usize / 2).min(w.w);
+        let view_h = room_h.min(w.h);
+        self.rival_cam.follow(w, view_w, view_h);
+        let cave_r = Rect::new(area.x + (area.width - (view_w * 2) as u16) / 2, area.y + 1, (view_w * 2) as u16, view_h as u16);
+        glyph::draw(w, self.rival_cam, cave_r, None, buf);
+        let state = match (r.theirs, w.phase) {
+            (Some(_), _) => "OUT!".to_string(),
+            (None, Phase::Hatching) if r.their_ticks == 0 => "ready".to_string(),
+            (None, Phase::Dead | Phase::TimeUp) => "lost a man, starting again".to_string(),
+            _ if r.restarts[1] > 0 => format!("digging (start {})", r.restarts[1] + 1),
+            _ => "digging".to_string(),
+        };
+        let y = cave_r.y + cave_r.height;
+        if y < area.y + area.height {
+            buf.set_string(area.x + 1, y, &state, green);
+        }
+        let clock = format!("RACE  you {:.1} s   {} {:.1} s", secs(r.mine.unwrap_or(r.my_ticks)), r.rival_name(), secs(r.theirs.unwrap_or(r.their_ticks)));
+        if y + 1 < area.y + area.height {
+            buf.set_string(area.x + 1, y + 1, &clock, dim);
+        }
+    }
+
+    /// The verdict over both caves.
+    fn draw_race_result(&self, area: Rect, buf: &mut Buffer) {
+        let Some(r) = &self.race else { return };
+        let secs = |ticks: u64| ticks as f32 * self.world.tick_ms as f32 / 1000.0;
+        let (title, col) = match r.result {
+            Some(Verdict::Won) if r.rival_left && r.theirs.is_none() => ("RIVAL LEFT".to_string(), GREEN),
+            Some(Verdict::Won) => ("FIRST OUT!".to_string(), AMBER),
+            Some(Verdict::Lost) => (format!("{} WAS FIRST", r.rival_name().to_uppercase()), Color::Rgb(255, 110, 90)),
+            Some(Verdict::Tie) => ("A DEAD HEAT".to_string(), AMBER),
+            None => ("OUT!".to_string(), AMBER),
+        };
+        let mut lines = vec![(title, col), (String::new(), DIM)];
+        if let Some(m) = r.mine {
+            lines.push((format!("you      {:6.1} s", secs(m)), GREEN));
+        }
+        if let Some(t) = r.theirs {
+            lines.push((format!("{:<8} {:6.1} s", r.rival_name(), secs(t)), GREEN));
+        }
+        lines.push((format!("races  {} : {}", r.wins[0], r.wins[1]), DIM));
+        lines.push((String::new(), DIM));
+        let next = match (r.result, r.host, r.rival_left) {
+            (None, _, _) => format!("waiting for {}...", r.rival_name()),
+            (_, _, true) => "Esc to leave".to_string(),
+            (_, true, _) => "any key: the next cave   Esc: leave".to_string(),
+            (_, false, _) => format!("waiting for {}'s next cave   Esc: leave", r.rival_name()),
+        };
+        lines.push((next, DIM));
+        let w = lines.iter().map(|(t, _)| t.chars().count()).max().unwrap_or(0) as u16 + 6;
+        let h = lines.len() as u16 + 2;
+        if w > area.width || h > area.height {
+            return;
+        }
+        let (px, py) = (area.x + (area.width - w) / 2, area.y + (area.height - h) / 2);
+        let bg = Color::Rgb(16, 14, 22);
+        for yy in py..py + h {
+            for xx in px..px + w {
+                buf[(xx, yy)].reset();
+                buf[(xx, yy)].set_symbol(" ").set_bg(bg);
+            }
+        }
+        for (k, (t, c)) in lines.iter().enumerate() {
+            let x = px + (w - t.chars().count() as u16) / 2;
+            buf.set_string(x, py + 1 + k as u16, t, Style::new().fg(*c).bg(bg).add_modifier(if k == 0 { Modifier::BOLD } else { Modifier::empty() }));
+        }
+    }
+
     fn draw_card(&self, area: Rect, buf: &mut Buffer) {
         let amber = Style::new().fg(AMBER).add_modifier(Modifier::BOLD);
         let green = Style::new().fg(GREEN);
@@ -747,7 +1210,13 @@ impl Session {
             (self.cave.name.to_uppercase(), amber),
             (self.cave.about.clone(), green),
             (format!("level {}   {} diamonds   {} seconds   {} men{}", self.level, self.world.quota, self.world.time_left, self.lives, if self.coop { "   two diggers" } else { "" }), dim),
-            (self.toast.as_ref().map_or(String::new(), |t| t.0.clone()), amber),
+            (
+                match &self.race {
+                    Some(r) => format!("RACE {} AGAINST {}   {} : {}", r.round, r.rival_name().to_uppercase(), r.wins[0], r.wins[1]),
+                    None => self.toast.as_ref().map_or(String::new(), |t| t.0.clone()),
+                },
+                amber,
+            ),
         ];
         for (k, (s, st)) in rows.iter().enumerate() {
             let dy = [0, 2, 4, 6, 8][k];
@@ -777,8 +1246,17 @@ impl Session {
                 return;
             }
             State::Card(_) => return self.draw_card(area, buf),
+            State::Lobby => return self.draw_lobby(area, buf),
             _ => {}
         }
+        if self.race.is_some() {
+            return self.draw_race(area, buf);
+        }
+        self.draw_play(area, buf);
+    }
+
+    /// The cave being played, its HUD above and its message line below, in `area`.
+    fn draw_play(&mut self, area: Rect, buf: &mut Buffer) {
         self.frames += 1;
         let (room_w, room_h) = (area.width as usize, area.height as usize - 2);
         let zoom = self.zoom_for(room_w, room_h);
@@ -868,6 +1346,8 @@ impl Session {
             (State::GameOver | State::Cleared(_), _) => Some(("press any key".into(), amber)),
             (State::Bonus, _) => Some(("".into(), amber)),
             _ if self.paused => Some(("PAUSED  P to go on".into(), amber)),
+            (State::Playing, _) if self.race.as_ref().is_some_and(|r| !r.go) => Some((format!("waiting for {}...", self.race.as_ref().map_or("", |r| r.rival_name())), amber)),
+            (_, Phase::Dead) if self.race.is_some() && w.can_retry() => Some(("press any key to start again (the clock runs)".into(), amber)),
             (_, Phase::TimeUp) => Some(("OUT OF TIME   press any key".into(), amber)),
             (_, Phase::Dead) if w.can_retry() => Some(("press any key".into(), amber)),
             _ => self.toast.as_ref().map(|(t, _)| (t.clone(), amber)),
@@ -1136,7 +1616,8 @@ impl Session {
     fn music_ctrl(&self) -> music::Ctrl {
         let w = &self.world;
         let mode = match self.state {
-            State::Menu | State::Browse => music::Mode::Title,
+            State::Menu | State::Browse | State::Lobby => music::Mode::Title,
+            State::RaceOver => music::Mode::Cleared,
             State::Edit => music::Mode::Silent,
             State::Card(_) | State::Playing => music::Mode::Cave,
             State::Bonus | State::Cleared(_) => music::Mode::Cleared,
@@ -1155,6 +1636,12 @@ impl Session {
     }
 
     fn snapshot_log(&self) {
+        if let Some(r) = &self.race {
+            debug!(
+                "race stage {:?} round {} cave {} go {} ticks mine {} theirs {} out {:?}/{:?} result {:?} restarts {:?} mismatches {} wins {:?}",
+                r.stage, r.round, r.cave + 1, r.go, r.my_ticks, r.their_ticks, r.mine, r.theirs, r.result, r.restarts, r.mismatches, r.wins
+            );
+        }
         let w = &self.world;
         debug!(
             "state {:?} phase {:?} tick {} heroes {:?} diamonds {}/{} time {} score {} lives {} magic {:?} amoeba_fast {} keys {:?} gravity {:?} flow_reversed {} scrolled {} paused {}",
@@ -1185,13 +1672,21 @@ fn centred(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(x, y, w.min(area.width), h.min(area.height - 2))
 }
 
-fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut audio: Audio, browse_first: bool) -> io::Result<()> {
+/// How a run begins: the menu, a race hosted, or a race joined by ticket.
+enum Begin {
+    Menu,
+    Host,
+    Join(String),
+}
+
+fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut audio: Audio, browse_first: bool, begin: Begin) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let kitty = supports_keyboard_enhancement().unwrap_or(false);
     if kitty {
         let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
         execute!(io::stdout(), PushKeyboardEnhancementFlags(flags))?;
     }
+    execute!(io::stdout(), event::EnableBracketedPaste)?;
     info!("start: kitty keyboard = {kitty}, level {level}");
     let mut input = Input::new(kitty);
     let mut session = match cave {
@@ -1201,6 +1696,24 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
     (session.gfx, session.zoom) = (gfx, zoom);
     if browse_first && cave.is_none() {
         session.open_browser();
+    }
+    match begin {
+        Begin::Menu => {}
+        Begin::Host => {
+            session.open_race();
+            if let Some(r) = &mut session.race {
+                r.start_hosting();
+            }
+        }
+        Begin::Join(t) => {
+            session.open_race();
+            if let Some(r) = &mut session.race
+                && !r.join_ticket(&t)
+            {
+                r.start_ticket();
+                r.typed = t;
+            }
+        }
     }
     let mut last = Instant::now();
     let mut last_log = Instant::now();
@@ -1227,6 +1740,16 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
                     _ => {}
                 }
                 continue;
+            }
+            if session.state == State::Lobby {
+                match &ev {
+                    TermEvent::Key(k) if session.lobby_key(*k) => continue,
+                    TermEvent::Paste(t) => {
+                        session.lobby_paste(t);
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             if let TermEvent::Key(k) = ev {
                 input.on_key(k, Instant::now());
@@ -1256,11 +1779,16 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
                 input.take_menu();
                 continue;
             }
+            if session.state == State::Lobby {
+                session.lobby_back();
+                input.take_menu();
+                continue;
+            }
             session.to_menu();
             // a Space or Enter pressed in the cave must not start a new game at once
             input.take_menu();
         }
-        if std::mem::take(&mut input.pause) && session.state == State::Playing {
+        if std::mem::take(&mut input.pause) && session.state == State::Playing && session.race.is_none() {
             session.paused = !session.paused;
             input.pressed = false;
             info!("{}", if session.paused { "paused" } else { "resumed" });
@@ -1293,6 +1821,12 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
         for s in std::mem::take(&mut session.sounds) {
             audio.play(s);
         }
+        if let Some(text) = session.copy.take() {
+            // OSC 52: the terminal puts it on the clipboard, where it allows
+            use std::io::Write;
+            let _ = write!(io::stdout(), "\x1b]52;c;{}\x07", data_encoding::BASE64.encode(text.as_bytes()));
+            let _ = io::stdout().flush();
+        }
         audio.music(session.music_ctrl());
         if now.duration_since(last_log) >= Duration::from_millis(500) {
             last_log = now;
@@ -1308,6 +1842,7 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
     if mouse_on {
         let _ = execute!(io::stdout(), event::DisableMouseCapture);
     }
+    let _ = execute!(io::stdout(), event::DisableBracketedPaste);
     ratatui::restore();
     info!("quit, score {}", session.score);
     result
@@ -1530,5 +2065,59 @@ mod tests {
         input.on_key(event::KeyEvent::new(event::KeyCode::Char(' '), event::KeyModifiers::NONE), Instant::now() + Duration::from_millis(400));
         s.frame(Duration::from_millis(16), &mut input);
         assert!(s.coop && s.world.heroes.len() == 2, "a new game for two");
+    }
+
+    #[test]
+    fn the_menu_opens_a_race_and_a_ticket_can_be_typed_or_pasted() {
+        let mut s = Session::menu(2);
+        s.menu_start = cave::STARTS.len() + 3;
+        let mut input = Input::new(false);
+        input.on_key(event::KeyEvent::new(event::KeyCode::Enter, event::KeyModifiers::NONE), Instant::now());
+        s.frame(Duration::from_millis(16), &mut input);
+        assert_eq!(s.state, State::Lobby);
+        assert!(screen(&mut s, 80, 24).contains("JOIN BY TICKET"));
+        // down twice and Enter: the ticket box
+        for _ in 0..2 {
+            s.lobby_nav(Some(Dir::Down), false);
+        }
+        s.lobby_nav(None, true);
+        assert_eq!(s.race.as_ref().unwrap().stage, Stage::Ticket);
+        for c in "moraen".chars() {
+            assert!(s.lobby_key(event::KeyEvent::new(event::KeyCode::Char(c), event::KeyModifiers::NONE)));
+        }
+        s.lobby_paste("abc\n");
+        assert_eq!(s.race.as_ref().unwrap().typed, "moraenabc");
+        // a bad ticket is refused, the box stays
+        s.lobby_key(event::KeyEvent::new(event::KeyCode::Enter, event::KeyModifiers::NONE));
+        let r = s.race.as_ref().unwrap();
+        assert_eq!((r.stage, r.note.as_str()), (Stage::Ticket, "the ticket is garbled"));
+        // Esc goes back a step, then out to the menu
+        s.lobby_key(event::KeyEvent::new(event::KeyCode::Esc, event::KeyModifiers::NONE));
+        assert_eq!(s.race.as_ref().unwrap().stage, Stage::Choose);
+        s.lobby_back();
+        assert_eq!(s.state, State::Menu);
+        assert!(s.race.is_none());
+    }
+
+    #[test]
+    fn a_race_cave_starts_again_on_death_and_shows_both_caves() {
+        let mut s = Session::menu(1);
+        s.race = Some(Box::new(Race::choose()));
+        if let Some(r) = &mut s.race {
+            r.begin(1, 0, &cave::load(0), 1, 9);
+            r.go = true;
+        }
+        s.race_world(0, 1, 9);
+        s.state = State::Playing;
+        s.world.phase = Phase::Dead;
+        s.world.unseen = 1000;
+        let mut input = Input::new(false);
+        input.pressed = true;
+        s.frame(Duration::from_millis(16), &mut input);
+        assert_eq!(s.world.phase, Phase::Hatching, "the same cave again");
+        assert_eq!(s.lives, LIVES, "a race costs no men");
+        assert_eq!(s.race.as_ref().unwrap().restarts[0], 1);
+        let text = screen(&mut s, 120, 36);
+        assert!(text.contains("RACE  you"), "{text}");
     }
 }

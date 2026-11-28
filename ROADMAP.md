@@ -52,12 +52,17 @@ editor. Two players and the play-through remain.
   that scroll up like output, glitch tiles and a cursor that types boulders in,
   every one won at every level by the route bot
 
-## 0.8.0: two players
+## 0.8.0: two players (built 2026-11-28)
 
 - [x] Co-op: two diggers in one cave, a shared quota (2026-11-28): WASD and the
   arrows on one keyboard, or a pad each; the exit waits for both, a digger lost
   on the way costs a man
-- [ ] Race over iroh: same cave and seed side by side, first out wins
+- [x] Race over iroh: same cave and seed side by side, first out wins
+  (2026-11-28): host on the LAN or by invite ticket; each side sends the
+  commands it played and the other plays them on its own copy of the rival's
+  cave, the race clock in ticks so both sides agree who was first
+- [ ] A race on two physical machines (so far tested with two copies on one
+  machine and over the relay test in `net.rs`)
 
 ## 1.0.0
 
