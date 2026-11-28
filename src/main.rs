@@ -15,6 +15,7 @@
 mod audio;
 mod cave;
 mod engine;
+mod font;
 mod glyph;
 mod input;
 mod music;
@@ -462,37 +463,41 @@ impl Session {
             }
             r
         };
-        let w = &self.world;
         let (x0, y0, view_h) = (cave_area.x, cave_area.y, cave_area.height as usize);
 
-        // the HUD, above the cave
+        // the HUD, above the cave: in pixel letters when the cave is drawn in
+        // pixels and there is room, else a line of text
+        let pixel_hud = zoom != Zoom::GLYPH && y0 >= area.y + 3 && self.draw_pixel_hud(cave_area, area, buf);
+        let w = &self.world;
         let hud_y = y0 - 1;
         let amber = Style::new().fg(AMBER).add_modifier(Modifier::BOLD);
         let green = Style::new().fg(GREEN);
         let dim = Style::new().fg(DIM);
-        let mut x = x0;
-        let mut put = |s: &str, st: Style| {
-            buf.set_string(x, hud_y, s, st);
-            x += s.chars().count() as u16;
-        };
-        let got = format!("<> {:02}/{:02}", w.diamonds, w.quota);
-        put(&got, if w.exit_open() { amber } else { Style::new().fg(Color::Rgb(90, 230, 255)) });
-        put(&format!(" x{:<3}", w.value), dim);
-        let time = match w.phase {
-            Phase::Hatching => "READY".to_string(),
-            _ => format!("{:03}", w.time_left),
-        };
-        put(" TIME ", dim);
-        put(&time, if w.phase == Phase::Playing && w.time_left <= 10 { amber } else { green });
-        put(" SCORE ", dim);
-        put(&format!("{:06}", self.score), green);
-        put(" MEN ", dim);
-        put(&self.lives.to_string(), green);
-        put(&format!(" L{}", self.level), dim);
-        let name = format!(" {} {}", cave::label(self.index), self.cave.name.to_uppercase());
-        let right = (x0 + cave_area.width).saturating_sub(name.chars().count() as u16);
-        if right > x {
-            buf.set_string(right, hud_y, &name, amber);
+        if !pixel_hud {
+            let mut x = x0;
+            let mut put = |s: &str, st: Style| {
+                buf.set_string(x, hud_y, s, st);
+                x += s.chars().count() as u16;
+            };
+            let got = format!("<> {:02}/{:02}", w.diamonds, w.quota);
+            put(&got, if w.exit_open() { amber } else { Style::new().fg(Color::Rgb(90, 230, 255)) });
+            put(&format!(" x{:<3}", w.value), dim);
+            let time = match w.phase {
+                Phase::Hatching => "READY".to_string(),
+                _ => format!("{:03}", w.time_left),
+            };
+            put(" TIME ", dim);
+            put(&time, if w.phase == Phase::Playing && w.time_left <= 10 { amber } else { green });
+            put(" SCORE ", dim);
+            put(&format!("{:06}", self.score), green);
+            put(" MEN ", dim);
+            put(&self.lives.to_string(), green);
+            put(&format!(" L{}", self.level), dim);
+            let name = format!(" {} {}", cave::label(self.index), self.cave.name.to_uppercase());
+            let right = (x0 + cave_area.width).saturating_sub(name.chars().count() as u16);
+            if right > x {
+                buf.set_string(right, hud_y, &name, amber);
+            }
         }
 
         // the message line, below
@@ -510,6 +515,86 @@ impl Session {
         if msg_y < area.y + area.height {
             buf.set_string(lx.max(area.x), msg_y, &line.0, line.1);
         }
+    }
+
+    /// The HUD in pixel letters, in the three rows above the cave: gems, their
+    /// worth, the thaw's clock, score, men, and the cave's name when it fits.
+    /// False when even the short form does not fit the cave's width.
+    fn draw_pixel_hud(&self, cave: Rect, clip: Rect, buf: &mut Buffer) -> bool {
+        let w = &self.world;
+        const GEM: [&str; 5] = ["..#..", ".###.", "#####", ".###.", "..#.."];
+        const GLASS: [&str; 5] = ["#####", ".###.", "..#..", ".#.#.", "#####"];
+        const MAN: [&str; 5] = [".###.", "#####", ".#.#.", ".###.", "#...#"];
+        let grey: font::Rgb = [120, 120, 130];
+        let cyan: font::Rgb = [90, 230, 255];
+        let amber: font::Rgb = [255, 176, 0];
+        let green: font::Rgb = [80, 255, 120];
+        let blink = self.frames / 15 % 2 == 0;
+        let gem_col = if w.exit_open() { amber } else { cyan };
+        let time = match w.phase {
+            Phase::Hatching => "READY".to_string(),
+            _ => format!("{:03}", w.time_left),
+        };
+        let late = w.phase == Phase::Playing && w.time_left <= 10;
+        let time_col = if late && blink { amber } else if late { [200, 90, 0] } else { green };
+        // (icon or text, colour); the parts in order, then the cave's name
+        enum Part<'a> {
+            Icon(&'a [&'a str; 5], font::Rgb),
+            Text(String, font::Rgb),
+            Gap,
+        }
+        let parts = [
+            Part::Icon(&GEM, gem_col),
+            Part::Text(format!("{:02}/{:02}", w.diamonds, w.quota), gem_col),
+            Part::Text(format!("*{}", w.value), grey),
+            Part::Gap,
+            Part::Icon(&GLASS, time_col),
+            Part::Text(time, time_col),
+            Part::Gap,
+            Part::Text(format!("{:06}", self.score), green),
+            Part::Gap,
+            Part::Icon(&MAN, amber),
+            Part::Text(format!("{}", self.lives), green),
+            Part::Text(format!("L{}", self.level), grey),
+        ];
+        let part_w = |p: &Part| match p {
+            Part::Icon(..) => 5,
+            Part::Text(t, _) => font::width(t, 1),
+            Part::Gap => 4,
+        };
+        let used: i32 = parts.iter().map(|p| part_w(p) + 2).sum();
+        if used > cave.width as i32 {
+            return false;
+        }
+        let mut sheet = font::Sheet::new(cave.width as i32, font::H);
+        let mut x = 0;
+        for p in &parts {
+            match p {
+                Part::Icon(rows, c) => {
+                    for (yy, r) in rows.iter().enumerate() {
+                        for (xx, b) in r.bytes().enumerate() {
+                            if b == b'#' {
+                                // a little shading: lighter at the top
+                                let k = 1.0 - yy as f32 * 0.08;
+                                sheet.set(x + xx as i32, yy as i32, c.map(|v| (v as f32 * k) as u8));
+                            }
+                        }
+                    }
+                }
+                Part::Text(t, c) => {
+                    sheet.text(x, 0, t, 1, |_, _| *c);
+                }
+                Part::Gap => {}
+            }
+            x += part_w(p) + 2;
+        }
+        let name = format!("{} {}", cave::label(self.index), self.cave.name.to_uppercase());
+        let nw = font::width(&name, 1);
+        if x + 4 + nw <= cave.width as i32 {
+            sheet.text(cave.width as i32 - nw, 0, &name, 1, |_, _| amber);
+        }
+        sheet.blit(cave.x, cave.y - 3, clip, buf);
+        true
     }
 
     /// The size to draw at in a view of `w` x `h` cells.
