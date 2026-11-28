@@ -39,8 +39,10 @@ pub enum Tile {
     Magic,
     Boulder,
     Diamond,
-    Firefly,
-    Butterfly,
+    /// A firefly or butterfly and the way it starts facing (our caves start
+    /// fireflies facing left and butterflies down; imported caves say).
+    Firefly(Dir),
+    Butterfly(Dir),
     Amoeba,
     Troll,
     Inbox,
@@ -58,8 +60,8 @@ impl Tile {
             'm' => Tile::Magic,
             'r' => Tile::Boulder,
             'd' => Tile::Diamond,
-            'f' => Tile::Firefly,
-            'b' => Tile::Butterfly,
+            'f' => Tile::Firefly(Dir::Left),
+            'b' => Tile::Butterfly(Dir::Down),
             'a' => Tile::Amoeba,
             't' => Tile::Troll,
             'P' => Tile::Inbox,
@@ -77,12 +79,51 @@ impl Tile {
             "magic" => Tile::Magic,
             "boulder" => Tile::Boulder,
             "diamond" => Tile::Diamond,
-            "firefly" => Tile::Firefly,
-            "butterfly" => Tile::Butterfly,
+            "firefly" => Tile::Firefly(Dir::Left),
+            "butterfly" => Tile::Butterfly(Dir::Down),
             "amoeba" => Tile::Amoeba,
             "troll" => Tile::Troll,
             _ => return None,
         })
+    }
+
+    /// The grid character, as `from_char` reads it (a fly's facing is not kept).
+    pub fn to_char(self) -> char {
+        match self {
+            Tile::Space => ' ',
+            Tile::Dirt => '.',
+            Tile::Earth => ':',
+            Tile::Brick => 'w',
+            Tile::Steel => 'W',
+            Tile::Magic => 'm',
+            Tile::Boulder => 'r',
+            Tile::Diamond => 'd',
+            Tile::Firefly(_) => 'f',
+            Tile::Butterfly(_) => 'b',
+            Tile::Amoeba => 'a',
+            Tile::Troll => 't',
+            Tile::Inbox => 'P',
+            Tile::Exit => 'X',
+        }
+    }
+
+    /// The fill's name for an element, as `from_name` reads it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tile::Space => "space",
+            Tile::Dirt | Tile::Earth => "dirt",
+            Tile::Brick => "brick",
+            Tile::Steel => "steel",
+            Tile::Magic => "magic",
+            Tile::Boulder => "boulder",
+            Tile::Diamond => "diamond",
+            Tile::Firefly(_) => "firefly",
+            Tile::Butterfly(_) => "butterfly",
+            Tile::Amoeba => "amoeba",
+            Tile::Troll => "troll",
+            Tile::Inbox => "inbox",
+            Tile::Exit => "exit",
+        }
     }
 
     pub fn element(self) -> El {
@@ -94,8 +135,8 @@ impl Tile {
             Tile::Magic => El::Magic,
             Tile::Boulder => El::Boulder,
             Tile::Diamond => El::Diamond,
-            Tile::Firefly => El::Firefly(Dir::Left),
-            Tile::Butterfly => El::Butterfly(Dir::Down),
+            Tile::Firefly(d) => El::Firefly(d),
+            Tile::Butterfly(d) => El::Butterfly(d),
             Tile::Amoeba => El::Amoeba,
             Tile::Troll => El::TrollAsleep,
             Tile::Inbox => El::Inbox,
@@ -121,6 +162,11 @@ pub struct Cave {
     pub w: usize,
     pub h: usize,
     pub grid: Vec<Vec<Tile>>,
+    /// Who made it, for imported caves and the player's own.
+    pub author: String,
+    /// An imported cave drawn out once per difficulty level, its random fill
+    /// already in (empty for our own caves, which take the fill as they start).
+    pub levels: Vec<Vec<Vec<Tile>>>,
 }
 
 /// The first world, in play order: four caves, then an intermission, five times;
@@ -189,6 +235,8 @@ pub fn parse(text: &str) -> Result<Cave, String> {
         w: 0,
         h: 0,
         grid: Vec::new(),
+        author: String::new(),
+        levels: Vec::new(),
     };
     let mut lines = text.lines();
     let mut seen = Vec::new();
@@ -236,6 +284,7 @@ pub fn parse(text: &str) -> Result<Cave, String> {
             "amoeba" => cave.amoeba_secs = num(v)?,
             "trolls" => cave.troll_secs = num(v)?,
             "intermission" => cave.intermission = v == "yes",
+            "author" => cave.author = v.to_string(),
             _ => return Err(format!("unknown key {key:?}")),
         }
         seen.push(key.to_string());
@@ -285,6 +334,43 @@ pub fn parse(text: &str) -> Result<Cave, String> {
     Ok(cave)
 }
 
+/// The cave in our own text format, as `parse` reads it.
+pub fn to_text(c: &Cave) -> String {
+    let five = |v: &[u32; 5]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+    let mut out = format!("name: {}\n", c.name);
+    if !c.about.is_empty() {
+        out += &format!("about: {}\n", c.about);
+    }
+    if !c.author.is_empty() {
+        out += &format!("author: {}\n", c.author);
+    }
+    out += &format!("value: {} {}\n", c.value, c.extra_value);
+    out += &format!("quota: {}\n", five(&c.quotas));
+    out += &format!("time: {}\n", five(&c.times));
+    out += &format!("seed: {}\n", c.seeds.iter().map(u8::to_string).collect::<Vec<_>>().join(" "));
+    if !c.fill.is_empty() {
+        out += &format!("fill: {}\n", c.fill.iter().map(|(t, n)| format!("{} {n}", t.name())).collect::<Vec<_>>().join(", "));
+    }
+    if c.magic_secs > 0 {
+        out += &format!("magic: {}\n", c.magic_secs);
+    }
+    if c.amoeba_secs > 0 {
+        out += &format!("amoeba: {}\n", c.amoeba_secs);
+    }
+    if c.troll_secs != crate::engine::TROLL_SECS {
+        out += &format!("trolls: {}\n", c.troll_secs);
+    }
+    if c.intermission {
+        out += "intermission: yes\n";
+    }
+    out += "grid:\n";
+    for row in &c.grid {
+        out.extend(row.iter().map(|t| t.to_char()));
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +396,18 @@ mod tests {
         assert_eq!(label(19), "INTERMISSION 4");
         for &s in &STARTS {
             assert!(!load(s).intermission);
+        }
+    }
+
+    #[test]
+    fn every_cave_survives_being_written_and_read_back() {
+        for f in FILES {
+            let c = parse(f).unwrap();
+            let back = parse(&to_text(&c)).unwrap();
+            assert_eq!(back.grid, c.grid, "{}", c.name);
+            assert_eq!((back.quotas, back.times, back.seeds, back.value, back.extra_value), (c.quotas, c.times, c.seeds, c.value, c.extra_value));
+            assert_eq!((back.magic_secs, back.amoeba_secs, back.troll_secs, back.intermission), (c.magic_secs, c.amoeba_secs, c.troll_secs, c.intermission));
+            assert_eq!(back.fill, c.fill, "{}", c.name);
         }
     }
 

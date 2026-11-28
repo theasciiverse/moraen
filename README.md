@@ -31,6 +31,18 @@ d-pad to move, any face button to grab.
 `--mute` and `--no-music` start without sound or music. The best score is
 kept in the state folder (`~/.local/state/moraen` on Linux).
 
+## Other people's caves
+
+Moraen also plays cave files you already have: BDCFF files, GDash's `.bd`
+files and Rocks'n'Diamonds level sets (a folder with a `levelinfo.conf`).
+Put them, or folders of them, in the `caves` folder in the state folder
+(`~/.local/state/moraen/caves` on Linux), or name them when you start it:
+`moraen my-caves.bd`. They are under OTHER CAVES on the title screen. The
+engine is the 1984 game's, so a cave that needs something it does not have
+yet (slime, expanding walls, R'n'D's own creatures) is listed with what it
+needs, and skipped. `moraen --list <file or folder>` shows what it makes of
+them without playing.
+
 ## Credits
 
 A love letter to the 1984 cave-digging classic: a faithful engine for its

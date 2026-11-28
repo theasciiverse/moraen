@@ -223,6 +223,11 @@ impl C64Rng {
         C64Rng { s1: 0, s2: seed }
     }
 
+    /// A 16-bit seed, high byte first (GDash's `set_seed`, for imported caves).
+    pub fn from_seed16(seed: u16) -> C64Rng {
+        C64Rng { s1: (seed >> 8) as u8, s2: seed as u8 }
+    }
+
     pub fn next(&mut self) -> u8 {
         let t1 = ((self.s1 & 1) as u32) << 7;
         let t2 = ((self.s2 >> 1) & 0x7F) as u32;
@@ -303,9 +308,12 @@ impl World {
         let (w, h) = (cave.w, cave.h);
         let mut fill_rng = C64Rng::new(cave.seeds[li]);
         let mut cells = Vec::with_capacity(w * h);
+        // an imported cave comes drawn out for each level, its fill already in
+        let grid = cave.levels.get(li).unwrap_or(&cave.grid);
+        let (w, h) = (grid.first().map_or(w, Vec::len), grid.len());
         for y in 0..h {
             for x in 0..w {
-                let tile = cave.grid[y][x];
+                let tile = grid[y][x];
                 let interior = y > 0 && y + 1 < h;
                 let mut el = tile.element();
                 if interior {
@@ -961,6 +969,8 @@ mod tests {
             w: grid[0].len(),
             h: grid.len(),
             grid,
+            author: String::new(),
+            levels: Vec::new(),
         };
         let mut w = World::new(&c, 1, seed);
         if let Some(inbox) = w.cells.iter().position(|&e| e == El::Inbox) {

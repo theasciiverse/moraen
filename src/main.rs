@@ -13,10 +13,12 @@
 //! text, or writes it as an image (one pixel per half-block).
 
 mod audio;
+mod browse;
 mod cave;
 mod engine;
 mod font;
 mod glyph;
+mod import;
 mod input;
 mod music;
 mod pixel;
@@ -36,6 +38,7 @@ use ratatui::crossterm::terminal::supports_keyboard_enhancement;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use std::io;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const FRAME: Duration = Duration::from_millis(16);
@@ -69,12 +72,40 @@ fn main() -> io::Result<()> {
         Some(z) => (gfx, zoom) = (Gfx::Pixels, Some(z)),
         None => {}
     }
+    // cave files and folders to play: anything on the line that is not an option
+    let with_value = ["--level", "--cave", "--zoom", "--frame", "--moves", "--size", "--ppm", "--list"];
+    let paths: Vec<std::path::PathBuf> = args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with('-') && !with_value.contains(&args[i - 1].as_str())).map(|(_, a)| a.into()).collect();
+    if let Some(p) = arg("--list") {
+        return list_caves(std::path::Path::new(p));
+    }
+    let browse_first = !paths.is_empty();
+    let _ = browse::PATHS.set(paths);
     if let Some(n) = arg("--frame") {
         let size = arg("--size").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
         return frame_dump(n.parse().unwrap_or(0), arg("--moves").unwrap_or(""), cave.unwrap_or(0), level, size.unwrap_or((80, 24)), (gfx, zoom), arg("--ppm"));
     }
     let audio = Audio::new(flag("--mute"), flag("--no-music"));
-    run(cave, level, (gfx, zoom), audio)
+    run(cave, level, (gfx, zoom), audio, browse_first)
+}
+
+/// `--list PATH`: what Moraen makes of the cave files there, without playing.
+fn list_caves(path: &std::path::Path) -> io::Result<()> {
+    for set in import::load(path) {
+        match set {
+            Ok(s) => {
+                let by = if s.author.is_empty() { String::new() } else { format!(" by {}", s.author) };
+                println!("{}{by} ({}): {} caves, {} not playable", s.name, s.source.display(), s.caves.len(), s.skipped.len());
+                for c in &s.caves {
+                    println!("  {:<32} {:>3}x{:<3} quota {:>3} time {:>3}{}", c.name, c.w, c.h, c.quotas[0], c.times[0], if c.intermission { "  intermission" } else { "" });
+                }
+                for (n, why) in &s.skipped {
+                    println!("  {n:<32} not playable: {why}");
+                }
+            }
+            Err((p, e)) => println!("{}: {e}", p.display()),
+        }
+    }
+    Ok(())
 }
 
 fn seed() -> u64 {
@@ -101,6 +132,8 @@ enum State {
     Bonus,
     /// The cave's results, for a number of frames (a press goes on).
     Cleared(u32),
+    /// Choosing among other caves.
+    Browse,
     GameOver,
 }
 
@@ -164,6 +197,10 @@ struct Session {
     cleared: u32,
     /// The title screen's little cave, and its tick clock.
     title: Option<(World, f32)>,
+    /// Other people's caves (or the player's own), when playing those
+    /// instead of the first world.
+    set: Option<Rc<import::Set>>,
+    browser: Option<browse::Browser>,
 }
 
 impl Session {
@@ -177,7 +214,15 @@ impl Session {
     }
 
     fn new(index: usize, level: u32, seed: u64) -> Session {
-        let cave = cave::load(index);
+        Session::new_in(None, index, level, seed)
+    }
+
+    /// A game in a set of other caves (`None`: the first world), from cave `index`.
+    fn new_in(set: Option<Rc<import::Set>>, index: usize, level: u32, seed: u64) -> Session {
+        let cave = match &set {
+            Some(s) => s.caves[index % s.caves.len()].clone(),
+            None => cave::load(index),
+        };
         let world = World::new(&cave, level, seed);
         let n = world.cells.len();
         let mut s = Session {
@@ -208,6 +253,8 @@ impl Session {
             new_best: false,
             cleared: 0,
             title: None,
+            set,
+            browser: None,
         };
         s.start(seed);
         s.state = State::Card(CARD_FRAMES);
@@ -217,12 +264,12 @@ impl Session {
     /// Go to cave `index` (wrapping to the next level after the last one) and show
     /// its card. Entering an intermission is worth a life.
     fn enter(&mut self, index: usize) {
-        if index >= cave::FILES.len() {
+        if index >= self.count() {
             self.level = (self.level + 1).min(5);
             info!("round the world again, level {}", self.level);
         }
-        self.index = index % cave::FILES.len();
-        self.cave = cave::load(self.index);
+        self.index = index % self.count();
+        self.cave = self.load(self.index);
         self.start(seed());
         self.state = State::Card(CARD_FRAMES);
         if self.cave.intermission && self.lives < MAX_LIVES {
@@ -353,6 +400,10 @@ impl Session {
                 self.title_tick(dt);
                 return self.menu_input(input);
             }
+            State::Browse => {
+                let (dir, go) = input.take_menu();
+                return self.browse_input(dir, go, false);
+            }
             State::Cleared(n) => {
                 if n == 0 || pressed {
                     input.take_menu();
@@ -397,6 +448,54 @@ impl Session {
         }
     }
 
+    fn open_browser(&mut self) {
+        info!("other caves");
+        self.browser = Some(browse::Browser::load(self.menu_level));
+        self.state = State::Browse;
+    }
+
+    /// The other caves' list: choose, open, play, or go back.
+    fn browse_input(&mut self, dir: Option<Dir>, go: bool, back: bool) {
+        let Some(b) = &mut self.browser else { return };
+        if dir.is_some() {
+            self.sounds.push(Sfx::MenuMove);
+        }
+        match b.input(dir, go, back) {
+            browse::Pick::Stay => {}
+            browse::Pick::Leave => {
+                self.state = State::Menu;
+                self.browser = None;
+            }
+            browse::Pick::Play(set, i, level) => {
+                info!("new game in {:?} at cave {} ({:?}) level {level}", set.name, i + 1, set.caves[i].name);
+                let (gfx, zoom, start, menu_level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
+                *self = Session::new_in(Some(set), i, level, seed());
+                (self.gfx, self.zoom, self.menu_start, self.menu_level) = (gfx, zoom, start, menu_level);
+                self.sounds.push(Sfx::MenuGo);
+            }
+        }
+    }
+
+    /// How many caves this game goes through.
+    fn count(&self) -> usize {
+        self.set.as_ref().map_or(cave::FILES.len(), |s| s.caves.len())
+    }
+
+    fn load(&self, i: usize) -> Cave {
+        match &self.set {
+            Some(s) => s.caves[i % s.caves.len()].clone(),
+            None => cave::load(i),
+        }
+    }
+
+    /// "CAVE 7" or "INTERMISSION 2" in the first world; "CAVE 7/40" in a set.
+    fn label(&self, i: usize) -> String {
+        match &self.set {
+            Some(s) => format!("CAVE {}/{}", i % s.caves.len() + 1, s.caves.len()),
+            None => cave::label(i),
+        }
+    }
+
     /// Run the title screen's little cave in real time; start it again when
     /// its clock runs out.
     fn title_tick(&mut self, dt: Duration) {
@@ -425,12 +524,18 @@ impl Session {
         if dir.is_some() {
             self.sounds.push(Sfx::MenuMove);
         }
+        // the first world's starts, then OTHER CAVES
+        let rows = cave::STARTS.len() + 1;
         match dir {
-            Some(Dir::Up) => self.menu_start = (self.menu_start + cave::STARTS.len() - 1) % cave::STARTS.len(),
-            Some(Dir::Down) => self.menu_start = (self.menu_start + 1) % cave::STARTS.len(),
+            Some(Dir::Up) => self.menu_start = (self.menu_start + rows - 1) % rows,
+            Some(Dir::Down) => self.menu_start = (self.menu_start + 1) % rows,
             Some(Dir::Left) => self.menu_level = (self.menu_level - 1).max(1),
             Some(Dir::Right) => self.menu_level = (self.menu_level + 1).min(5),
             None => {}
+        }
+        if go && self.menu_start == cave::STARTS.len() {
+            self.sounds.push(Sfx::MenuGo);
+            return self.open_browser();
         }
         if go {
             let (gfx, zoom, start, level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
@@ -451,7 +556,7 @@ impl Session {
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
         let bottom = area.y + area.height;
         // the menu needs 11 rows; the logo and the little cave take what is left
-        let menu_rows = 12u16;
+        let menu_rows = 13u16;
         // and the tag line under the logo takes two
         let spare = area.height.saturating_sub(menu_rows + 3);
         let scale = (1..=4).rev().find(|&k| font::width("MORAEN", k) + 4 <= area.width as i32 && (font::H * k + k + 1) / 2 + 2 <= spare as i32).unwrap_or(0);
@@ -507,12 +612,14 @@ impl Session {
             let s = format!("{} {:<8} {:<12}{}", if sel { ">" } else { " " }, cave::label(i), c.name.to_uppercase(), if sel { "<" } else { " " });
             line(buf, y + 1 + k as u16, &s, if sel { amber } else { green });
         }
-        line(buf, y + 7, &format!("LEVEL  < {} >", self.menu_level), amber);
+        let sel = self.menu_start == cave::STARTS.len();
+        line(buf, y + 6, &format!("{} OTHER CAVES           {}", if sel { ">" } else { " " }, if sel { "<" } else { " " }), if sel { amber } else { green });
+        line(buf, y + 8, &format!("LEVEL  < {} >", self.menu_level), amber);
         if self.best > 0 {
-            line(buf, y + 8, &format!("BEST {:06}", self.best), green);
+            line(buf, y + 9, &format!("BEST {:06}", self.best), green);
         }
-        line(buf, y + 10, "up/down where   left/right level   Space or Enter to dig", dim);
-        line(buf, y + 11, "G graphics   M sound   N music   Esc quit", dim);
+        line(buf, y + 11, "up/down where   left/right level   Space or Enter to dig", dim);
+        line(buf, y + 12, "G graphics   M sound   N music   Esc quit", dim);
     }
 
     fn draw_card(&self, area: Rect, buf: &mut Buffer) {
@@ -522,7 +629,7 @@ impl Session {
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
         let y = area.y + area.height.saturating_sub(7) / 2;
         let rows: [(String, Style); 5] = [
-            (cave::label(self.index), dim),
+            (self.label(self.index), dim),
             (self.cave.name.to_uppercase(), amber),
             (self.cave.about.clone(), green),
             (format!("level {}   {} diamonds   {} seconds   {} men", self.level, self.world.quota, self.world.time_left, self.lives), dim),
@@ -543,6 +650,12 @@ impl Session {
         }
         match self.state {
             State::Menu => return self.draw_menu(area, buf),
+            State::Browse => {
+                if let Some(b) = &self.browser {
+                    b.draw(area, buf);
+                }
+                return;
+            }
             State::Card(_) => return self.draw_card(area, buf),
             _ => {}
         }
@@ -608,7 +721,7 @@ impl Session {
             put(" MEN ", dim);
             put(&self.lives.to_string(), green);
             put(&format!(" L{}", self.level), dim);
-            let name = format!(" {} {}", cave::label(self.index), self.cave.name.to_uppercase());
+            let name = format!(" {} {}", self.label(self.index), self.cave.name.to_uppercase());
             let right = (x0 + cave_area.width).saturating_sub(name.chars().count() as u16);
             if right > x {
                 buf.set_string(right, hud_y, &name, amber);
@@ -658,8 +771,8 @@ impl Session {
             l.push((format!("TIME LEFT        {:>3}", w.time_left), if self.state == State::Bonus { AMBER } else { DIM }));
             l.push((format!("SCORE         {:06}", self.score), GREEN));
             if self.state != State::Bonus {
-                let next = (self.index + 1) % cave::FILES.len();
-                l.push((format!("NEXT  {}  {}", cave::label(next), cave::load(next).name.to_uppercase()), DIM));
+                let next = (self.index + 1) % self.count();
+                l.push((format!("NEXT  {}  {}", self.label(next), self.load(next).name.to_uppercase()), DIM));
             }
             (if self.cave.intermission { "WELL DONE" } else { "CLEARED" }, l)
         };
@@ -786,7 +899,7 @@ impl Session {
             }
             x += part_w(p) + 2;
         }
-        let name = format!("{} {}", cave::label(self.index), self.cave.name.to_uppercase());
+        let name = format!("{} {}", self.label(self.index), self.cave.name.to_uppercase());
         let nw = font::width(&name, 1);
         if x + 4 + nw <= cave.width as i32 {
             sheet.text(cave.width as i32 - nw, 0, &name, 1, |_, _| amber);
@@ -865,7 +978,7 @@ impl Session {
     fn music_ctrl(&self) -> music::Ctrl {
         let w = &self.world;
         let mode = match self.state {
-            State::Menu => music::Mode::Title,
+            State::Menu | State::Browse => music::Mode::Title,
             State::Card(_) | State::Playing => music::Mode::Cave,
             State::Bonus | State::Cleared(_) => music::Mode::Cleared,
             State::GameOver => music::Mode::GameOver,
@@ -910,7 +1023,7 @@ fn centred(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(x, y, w.min(area.width), h.min(area.height - 2))
 }
 
-fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut audio: Audio) -> io::Result<()> {
+fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut audio: Audio, browse_first: bool) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let kitty = supports_keyboard_enhancement().unwrap_or(false);
     if kitty {
@@ -924,6 +1037,9 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
         None => Session::menu(level),
     };
     (session.gfx, session.zoom) = (gfx, zoom);
+    if browse_first && cave.is_none() {
+        session.open_browser();
+    }
     let mut last = Instant::now();
     let mut last_log = Instant::now();
 
@@ -942,6 +1058,11 @@ fn run(cave: Option<usize>, level: u32, (gfx, zoom): (Gfx, Option<Zoom>), mut au
         if std::mem::take(&mut input.back) {
             if session.state == State::Menu {
                 break Ok(());
+            }
+            if session.state == State::Browse {
+                session.browse_input(None, false, true);
+                input.take_menu();
+                continue;
             }
             session.to_menu();
             // a Space or Enter pressed in the cave must not start a new game at once
