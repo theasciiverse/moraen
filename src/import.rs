@@ -80,6 +80,16 @@ fn bd_element(name: &str) -> Option<E> {
         "VEXPANDINGWALL" => t(Tile::Frost(Grow::Upright)),
         "EXPANDINGWALL" => t(Tile::Frost(Grow::All)),
         "SLIME" => t(Tile::Mire),
+        "KEY1" => t(Tile::Key(0)),
+        "KEY2" => t(Tile::Key(1)),
+        "KEY3" => t(Tile::Key(2)),
+        "DOOR1" => t(Tile::Door(0)),
+        "DOOR2" => t(Tile::Door(1)),
+        "DOOR3" => t(Tile::Door(2)),
+        // belts that run from the start; a power switch has no match here
+        "CONVEYORLEFT" => t(Tile::Flow(Dir::Left)),
+        "CONVEYORRIGHT" => t(Tile::Flow(Dir::Right)),
+        "CONVEYORDIRECTIONSWITCH" => t(Tile::FlowLever),
         "INBOX" => t(Tile::Inbox),
         // a hidden exit shows itself only when it opens; ours is always seen
         "OUTBOX" | "HIDDENOUTBOX" | "PRE_OUTBOX" | "PREOUTBOX" => t(Tile::Exit),
@@ -725,6 +735,7 @@ fn finish(d: &Draft, map: &[String], codes: &[(char, E)], objs: &[(Obj, [bool; 5
         amoeba_secs: d.amoeba,
         troll_secs: crate::engine::TROLL_SECS,
         mire: d.mire,
+        scroll: 0,
         intermission: d.intermission,
         w,
         h,
@@ -930,6 +941,7 @@ pub fn rnd_level(bytes: &[u8], fallback_name: &str) -> Result<Cave, String> {
         amoeba_secs: 60,
         troll_secs: crate::engine::TROLL_SECS,
         mire: 256,
+        scroll: 0,
         intermission: false,
         w,
         h,
@@ -1174,6 +1186,16 @@ Add=0 1 WALL BOULDER
         // slime is our mire, and two bits set in the pattern pass one time in four
         assert_eq!(set.caves[0].levels[0][1][2], Tile::Mire);
         assert_eq!(set.caves[0].mire, 64);
+    }
+
+    #[test]
+    fn keys_doors_and_belts_come_in_as_rune_keys_doors_and_ice_flow() {
+        let text = "[BDCFF]\n[game]\n[cave]\nName=Keys\n[objects]\nPoint=1 1 INBOX\nPoint=2 1 KEY2\nPoint=3 1 DOOR2\nPoint=4 1 OUTBOX\nLine=1 2 3 2 CONVEYORRIGHT\nPoint=4 2 CONVEYORDIRECTIONSWITCH\n[/objects]\n[/cave]\n[/game]\n[/BDCFF]\n";
+        let set = bdcff(text, Path::new("k.bd")).unwrap();
+        assert!(set.skipped.is_empty(), "{:?}", set.skipped);
+        let g = &set.caves[0].levels[0];
+        assert_eq!((g[1][2], g[1][3]), (Tile::Key(1), Tile::Door(1)));
+        assert_eq!((g[2][1], g[2][3], g[2][4]), (Tile::Flow(Dir::Right), Tile::Flow(Dir::Right), Tile::FlowLever));
     }
 
     #[test]

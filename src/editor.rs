@@ -26,7 +26,7 @@ const RED: Color = Color::Rgb(220, 90, 70);
 const DIRT: Color = Color::Rgb(122, 86, 52);
 
 /// The brushes, in the order Tab steps through them.
-const BRUSHES: [(Tile, &str); 19] = [
+const BRUSHES: [(Tile, &str); 31] = [
     (Tile::Dirt, "dirt (takes the fill)"),
     (Tile::Earth, "dirt (never filled)"),
     (Tile::Space, "space"),
@@ -45,11 +45,23 @@ const BRUSHES: [(Tile, &str); 19] = [
     (Tile::Frost(Grow::Upright), "frost, grows up/down"),
     (Tile::Frost(Grow::All), "frost, grows every way"),
     (Tile::Mire, "mire (stones sink)"),
+    (Tile::Key(0), "rune key, red"),
+    (Tile::Key(1), "rune key, green"),
+    (Tile::Key(2), "rune key, blue"),
+    (Tile::Door(0), "rune door, red"),
+    (Tile::Door(1), "rune door, green"),
+    (Tile::Door(2), "rune door, blue"),
+    (Tile::Flow(Dir::Left), "ice flow, runs left"),
+    (Tile::Flow(Dir::Right), "ice flow, runs right"),
+    (Tile::FlowLever, "flow lever (turns the flows)"),
+    (Tile::Lodestone, "lodestone (turns the fall)"),
+    (Tile::Glitch, "glitch (wall, then dirt)"),
+    (Tile::Cursor, "typing cursor"),
     (Tile::Steel, ""),
 ];
 
 /// The cave's settings, as the header lines of our format.
-const FIELDS: [(&str, &str); 14] = [
+const FIELDS: [(&str, &str); 15] = [
     ("name", "the cave's name"),
     ("about", "one line for its card"),
     ("author", "who made it"),
@@ -62,6 +74,7 @@ const FIELDS: [(&str, &str); 14] = [
     ("amoeba", "seconds of slow amoeba growth"),
     ("trolls", "seconds left when the thaw wakes the trolls"),
     ("mire", "chance in 256 a tick that mire lets a stone through"),
+    ("scroll", "ticks between the cave scrolling up a line, 0 still"),
     ("intermission", "yes or no"),
     ("size", "width and height, walls included"),
 ];
@@ -121,6 +134,7 @@ pub fn blank() -> Cave {
         amoeba_secs: 0,
         troll_secs: crate::engine::TROLL_SECS,
         mire: 256,
+        scroll: 0,
         intermission: false,
         w,
         h,
@@ -331,6 +345,7 @@ impl Editor {
             "amoeba" => c.amoeba_secs.to_string(),
             "trolls" => c.troll_secs.to_string(),
             "mire" => c.mire.to_string(),
+            "scroll" => c.scroll.to_string(),
             "intermission" => if c.intermission { "yes" } else { "no" }.into(),
             "size" => format!("{} {}", c.w, c.h),
             _ => String::new(),
@@ -519,7 +534,11 @@ impl Editor {
         if side {
             put(buf, y, "BRUSH", dim);
             y += 1;
-            for (k, (t, name)) in BRUSHES.iter().take(BRUSHES.len() - 1).enumerate() {
+            // the brushes, scrolled to keep the chosen one in view when they don't all fit
+            let n = BRUSHES.len() - 1;
+            let room = (bottom.saturating_sub(y + 12) as usize).clamp(3, n);
+            let first = self.brush.saturating_sub(room / 2).min(n - room);
+            for (k, (t, name)) in BRUSHES.iter().enumerate().take(n).skip(first).take(room) {
                 let sel = k == self.brush;
                 put(buf, y, &format!("{} {}  {}", if sel { ">" } else { " " }, if t.to_char() == ' ' { "sp".to_string() } else { t.to_char().to_string() }, name), if sel { amber } else { green });
                 y += 1;
@@ -640,7 +659,7 @@ mod tests {
         assert!(e.set_field(7, "boulder 50, gold 3").unwrap_err().contains("gold"));
         assert!(e.set_field(0, "Little Pit").is_ok());
         assert_eq!(file_name(&e.cave.name), "little-pit.cave");
-        assert!(e.set_field(13, "30 15").is_ok());
+        assert!(e.set_field(FIELDS.iter().position(|f| f.0 == "size").unwrap(), "30 15").is_ok());
         assert_eq!((e.cave.w, e.cave.h, e.cave.grid.len(), e.cave.grid[0].len()), (30, 15, 15, 30));
         // the inbox is kept; the exit was cut off with the edge
         assert!(e.problem().unwrap().contains("exit"));

@@ -27,6 +27,13 @@ pub const TROLL_SECS: u32 = 30;
 pub const TROLL_SENSE: usize = 2;
 /// Ticks a crushed troll's "OOF!" stays up.
 pub const SHOUT_TICKS: u8 = 10;
+/// Ticks a glitch tile stays wall, then as long dirt, each at its own phase.
+pub const GLITCH_TICKS: u64 = 10;
+/// The chance in 256 that the typing cursor types a boulder, not a space.
+pub const CURSOR_TYPES: u8 = 88;
+/// Ticks between the typing cursor's steps, and its pause at a carriage return.
+pub const CURSOR_STEP: u8 = 1;
+pub const CURSOR_RETURN: u8 = 4;
 /// Ticks without the player in the grid before a press ends the cave (BD1: 16).
 pub const GRACE_TICKS: u32 = 16;
 /// Tick length per difficulty level, in ms: BD1's CaveDelay 12, 6, 3, 1, 0 through
@@ -69,6 +76,11 @@ impl Dir {
 
     pub fn horizontal(self) -> bool {
         matches!(self, Dir::Left | Dir::Right)
+    }
+
+    /// The opposite way.
+    pub fn back(self) -> Dir {
+        self.left().left()
     }
 
     fn dxy(self) -> (i32, i32) {
@@ -137,6 +149,27 @@ pub enum El {
     /// Mire, the later games' slime: a wall a boulder or gem resting on it sinks
     /// through when there is space below, by chance each tick.
     Mire,
+    /// A rune key (0 to 2), taken like a gem; the hero carries it until a door
+    /// of its colour uses it up.
+    Key(u8),
+    /// A rune door (0 to 2): a wall until the hero holds a key of its colour, then
+    /// he walks through it, the door is gone and so is the key (as in GDash).
+    Door(u8),
+    /// Ice flow (the later games' conveyor belt): a wall that carries whatever rests
+    /// on it, the hero too, a cell a tick the way it runs (left or right).
+    Flow(Dir),
+    /// The flow lever: walk into it and every ice flow runs the other way.
+    FlowLever,
+    /// The lodestone (the later games' gravity switch): walk into it and from then on
+    /// stones and gems fall the way you pushed.
+    Lodestone,
+    /// A glitch tile: wall, then dirt, then wall again, each for `GLITCH_TICKS`;
+    /// dug while it is dirt, it is gone. `true` while it is wall.
+    Glitch(bool),
+    /// The typing cursor: it runs right along its line through space a cell at a
+    /// time, leaving a boulder or a space behind, and goes back to its home column
+    /// at the end of the line. It stops when the exit opens.
+    Cursor { home: u8, wait: u8 },
 }
 
 impl El {
@@ -202,6 +235,16 @@ pub enum Event {
     Frost,
     /// A stone or gem sank through mire.
     Sank,
+    /// The hero took a rune key, or opened a door with one.
+    Key,
+    DoorOpened,
+    /// The flow lever was pulled; the lodestone turned the fall.
+    FlowTurned,
+    GravityTurned,
+    /// The cave scrolled up a line; the cursor typed a boulder, or went back.
+    Scrolled,
+    Typed,
+    CarriageReturn,
     Died,
     Won,
     TimeUp,
@@ -315,6 +358,22 @@ pub struct World {
     pub troll_wake_secs: u32,
     /// Short cries over cells, ticks left to show: a crushed troll's "OOF!".
     pub shouts: Vec<(usize, u8)>,
+    /// The rune keys the hero carries, by colour.
+    pub keys: [u8; 3],
+    /// The way stones and gems fall (the lodestone turns it).
+    pub gravity: Dir,
+    /// Every ice flow runs the other way (the flow lever).
+    pub flow_reversed: bool,
+    /// Ticks between the cave scrolling up a line, 0 for a still cave; ticks left
+    /// until the next line.
+    pub scroll: u32,
+    pub scroll_left: u32,
+    /// Lines scrolled so far.
+    pub scrolled: u32,
+    /// What new lines are made of: dirt, then these (element, chance in 256).
+    scroll_fill: Vec<(El, u8)>,
+    /// Last tick's direction, so a lever pulls once per press, not every tick.
+    last_dir: Option<Dir>,
     pub events: Vec<Event>,
 }
 
@@ -339,6 +398,9 @@ impl World {
                 let tile = grid[y][x];
                 let interior = y > 0 && y + 1 < h;
                 let mut el = tile.element();
+                if tile == Tile::Cursor {
+                    el = El::Cursor { home: x.min(255) as u8, wait: 0 };
+                }
                 if interior {
                     let r = fill_rng.next();
                     if tile == Tile::Dirt {
@@ -391,6 +453,14 @@ impl World {
             flash: 0,
             troll_wake_secs: cave.troll_secs,
             shouts: Vec::new(),
+            keys: [0; 3],
+            gravity: Dir::Down,
+            flow_reversed: false,
+            scroll: cave.scroll,
+            scroll_left: cave.scroll,
+            scrolled: 0,
+            scroll_fill: cave.fill.iter().map(|&(t, n)| (t.element(), n)).collect(),
+            last_dir: None,
             events: Vec::new(),
         }
     }
@@ -491,6 +561,13 @@ impl World {
                 El::Amoeba => self.amoeba(i, &mut amoeba),
                 El::Frost(g) => self.frost(i, g),
                 El::Mire => self.mire(i),
+                El::Flow(d) => self.flow(i, d),
+                El::Glitch(solid) => {
+                    if (self.ticks + i as u64 * 7) % GLITCH_TICKS == 0 {
+                        self.cells[i] = El::Glitch(!solid);
+                    }
+                }
+                El::Cursor { home, wait } => self.cursor(i, home, wait),
                 El::Blast { stage, diamonds, rubble } => {
                     self.cells[i] = if stage >= 3 {
                         if diamonds {
@@ -523,6 +600,14 @@ impl World {
         self.scanned.fill(false);
         self.amoeba_count_last = amoeba.count;
         self.amoeba_could_grow_last = amoeba.could_grow;
+        self.last_dir = cmd.dir;
+        if self.scroll > 0 && self.phase == Phase::Playing {
+            self.scroll_left = self.scroll_left.saturating_sub(1);
+            if self.scroll_left == 0 {
+                self.scroll_left = self.scroll;
+                self.scroll_up();
+            }
+        }
 
         if seen {
             self.unseen = 0;
@@ -613,8 +698,31 @@ impl World {
                 self.phase = Phase::Won;
                 self.events.push(Event::Won);
             }
-            // a sleeping troll is pushed like any boulder
-            stone @ (El::Boulder | El::TrollAsleep) if d.horizontal() => {
+            El::Glitch(false) => {
+                self.events.push(Event::Dig);
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+            }
+            El::Key(k) => {
+                self.keys[k as usize % 3] = self.keys[k as usize % 3].saturating_add(1);
+                self.events.push(Event::Key);
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+            }
+            El::Door(k) if self.keys[k as usize % 3] > 0 => {
+                self.keys[k as usize % 3] -= 1;
+                self.events.push(Event::DoorOpened);
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+            }
+            // a lever pulls once a press, not every tick the key is held
+            El::FlowLever if self.last_dir != Some(d) => {
+                self.flow_reversed = !self.flow_reversed;
+                self.events.push(Event::FlowTurned);
+            }
+            El::Lodestone if self.gravity != d => {
+                self.gravity = d;
+                self.events.push(Event::GravityTurned);
+            }
+            // a sleeping troll is pushed like any boulder; stones go across the fall
+            stone @ (El::Boulder | El::TrollAsleep) if d != self.gravity && d != self.gravity.back() => {
                 let beyond = self.step(t, d);
                 // a push works one tick in four (disassembly: AND #$03)
                 if self.get(beyond) == El::Space && self.rng.byte() & 3 == 0 {
@@ -649,7 +757,8 @@ impl World {
         if self.mire < 256 && (self.rng.byte() as u16) >= self.mire {
             return;
         }
-        let (Some(up), Some(down)) = (self.step(i, Dir::Up), self.step(i, Dir::Down)) else { return };
+        let g = self.gravity;
+        let (Some(up), Some(down)) = (self.step(i, g.back()), self.step(i, g)) else { return };
         if self.cells[down] != El::Space {
             return;
         }
@@ -661,6 +770,96 @@ impl World {
         self.cells[up] = El::Space;
         self.put(down, sunk);
         self.events.push(Event::Sank);
+    }
+
+    /// Ice flow carries what rests on it (stones, gems, a sleeping troll, the hero)
+    /// a cell the way it runs, if that cell is empty. Only while things fall up or
+    /// down: across a sideways fall the flow would push along it.
+    fn flow(&mut self, i: usize, d: Dir) {
+        let g = self.gravity;
+        if g.horizontal() {
+            return;
+        }
+        let d = if self.flow_reversed { d.back() } else { d };
+        let Some(on) = self.step(i, g.back()) else { return };
+        // anything that moved this tick (a stone landing, the hero stepping on) waits
+        if self.scanned[on] || !matches!(self.cells[on], El::Boulder | El::Diamond | El::TrollAsleep | El::Player) {
+            return;
+        }
+        let Some(t) = self.step(on, d).filter(|&t| self.cells[t] == El::Space) else { return };
+        let el = self.cells[on];
+        self.cells[on] = El::Space;
+        self.put(t, el);
+        if el == El::Player {
+            self.player = Some(t);
+        }
+    }
+
+    /// The typing cursor: a step right along its line, leaving a boulder or a space,
+    /// or back to its home column when the line is full. Quiet once the exit opens.
+    fn cursor(&mut self, i: usize, home: u8, wait: u8) {
+        if self.exit_open() || self.phase == Phase::Hatching {
+            return;
+        }
+        if wait > 0 {
+            self.cells[i] = El::Cursor { home, wait: wait - 1 };
+            return;
+        }
+        let typed = if self.rng.byte() < CURSOR_TYPES { El::Boulder } else { El::Space };
+        let next = self.step(i, Dir::Right).filter(|&t| self.cells[t] == El::Space);
+        let back = (i - i % self.w + home as usize).min(self.cells.len() - 1);
+        let (to, wait) = match next {
+            Some(t) => (t, CURSOR_STEP),
+            None if back != i && self.cells[back] == El::Space => {
+                self.events.push(Event::CarriageReturn);
+                (back, CURSOR_RETURN)
+            }
+            None => return,
+        };
+        self.cells[i] = typed;
+        if typed == El::Boulder {
+            self.events.push(Event::Typed);
+        }
+        self.put(to, El::Cursor { home, wait });
+    }
+
+    /// The cave scrolls up a line, like terminal output: every row inside the steel
+    /// moves up one, the top one is lost (the hero in it with it, in a blast), and a
+    /// new line comes in at the bottom, dirt with the cave's fill in it. The steel
+    /// frame, and an exit in it, stay where they are.
+    fn scroll_up(&mut self) {
+        let (w, h) = (self.w, self.h);
+        if h < 4 {
+            return;
+        }
+        let lost = (1..w - 1).find(|&x| self.cells[w + x] == El::Player);
+        for y in 1..h - 2 {
+            for x in 1..w - 1 {
+                self.cells[y * w + x] = self.cells[(y + 1) * w + x];
+            }
+        }
+        let y = h - 2;
+        for x in 1..w - 1 {
+            let r = self.rng.byte();
+            let mut el = El::Dirt;
+            for &(fill, chance) in &self.scroll_fill {
+                if r < chance {
+                    el = fill;
+                }
+            }
+            self.cells[y * w + x] = el;
+        }
+        self.player = self.player.and_then(|p| (p >= 2 * w).then(|| p - w));
+        self.shouts.retain_mut(|(c, _)| {
+            *c = c.wrapping_sub(w);
+            *c >= w
+        });
+        if let Some(x) = lost {
+            self.player = None;
+            self.explode(w + x, false, self.cells.len());
+        }
+        self.scrolled += 1;
+        self.events.push(Event::Scrolled);
     }
 
     fn walk(&mut self, from: usize, to: usize) {
@@ -683,7 +882,7 @@ impl World {
 
     /// A boulder or a diamond, resting or falling.
     fn object(&mut self, i: usize, obj: Obj, falling: bool) {
-        let below = self.step(i, Dir::Down);
+        let below = self.step(i, self.gravity);
         let under = self.get(below);
         if under == El::Space {
             let b = below.expect("space is in the grid");
@@ -733,9 +932,11 @@ impl World {
     /// Roll off something rounded: left first, needing the side and the cell below
     /// it both empty. Rolling turns the object falling.
     fn roll(&mut self, i: usize, obj: Obj) -> bool {
-        for d in [Dir::Left, Dir::Right] {
+        let g = self.gravity;
+        // falling down that is left, then right (BD1's order), turned with the fall
+        for d in [g.right(), g.left()] {
             let Some(side) = self.step(i, d) else { continue };
-            if self.cells[side] == El::Space && self.get(self.step(side, Dir::Down)) == El::Space {
+            if self.cells[side] == El::Space && self.get(self.step(side, g)) == El::Space {
                 self.cells[i] = El::Space;
                 self.put(side, obj.falling());
                 return true;
@@ -757,7 +958,8 @@ impl World {
         self.cells[i] = El::Space;
         self.events.push(Event::MagicPass);
         if self.magic == MagicState::Active {
-            let out = self.step(i, Dir::Down).and_then(|b| self.step(b, Dir::Down));
+            let g = self.gravity;
+            let out = self.step(i, g).and_then(|b| self.step(b, g));
             if let Some(o) = out.filter(|&o| self.cells[o] == El::Space) {
                 self.put(o, obj.other().falling());
             }
@@ -1027,6 +1229,7 @@ mod tests {
             // no thaw unless a test sets one
             troll_secs: 0,
             mire: 256,
+            scroll: 0,
             intermission: false,
             w: grid[0].len(),
             h: grid.len(),
@@ -1115,6 +1318,158 @@ mod tests {
             ticks += 1;
         }
         assert!(ticks > 1, "thick mire held it a while");
+    }
+
+    #[test]
+    fn a_rune_key_opens_its_own_door_and_no_other() {
+        let mut w = world("WWWWWWW\nWP15  W\nWWWWWWW");
+        // the wrong door is a wall
+        w.tick(go(Dir::Right));
+        assert!(w.keys[0] == 1 && w.events.contains(&Event::Key));
+        w.tick(go(Dir::Right));
+        assert_eq!(w.at(3, 1), El::Door(1), "key 1 does not open door 5");
+        let mut w = world("WWWWWWW\nWP14  W\nWWWWWWW");
+        w.tick(go(Dir::Right));
+        w.tick(go(Dir::Right));
+        assert_eq!(w.at(3, 1), El::Player);
+        assert!(w.events.contains(&Event::DoorOpened));
+        assert_eq!(w.keys[0], 0, "the door used the key up");
+        // and without the key it stays shut
+        let mut w = world("WWWWW\nWP4 W\nWWWWW");
+        w.tick(go(Dir::Right));
+        assert_eq!(w.at(2, 1), El::Door(0));
+    }
+
+    #[test]
+    fn ice_flow_carries_stones_gems_and_the_hero() {
+        let mut w = world("WWWWWWW\nW r d W\nW>>>>>W\nWWWWWWW");
+        w.tick(NONE);
+        assert_eq!((w.at(3, 1), w.at(5, 1)), (El::Boulder, El::Diamond));
+        w.tick(NONE);
+        assert_eq!(w.at(4, 1), El::Boulder);
+        let mut w = world("WWWWWW\nW P  W\nW<<<<W\nWWWWWW");
+        w.tick(NONE);
+        assert_eq!(w.at(1, 1), El::Player, "the hero rides it too");
+        assert_eq!(w.player, Some(w.w + 1));
+    }
+
+    #[test]
+    fn the_flow_lever_turns_every_flow_once_a_press() {
+        let mut w = world("WWWWWWW\nW%P r W\nW>>>>>W\nWWWWWWW");
+        w.tick(go(Dir::Left));
+        assert!(w.flow_reversed);
+        // held, it does not flip back every tick
+        w.tick(go(Dir::Left));
+        w.tick(go(Dir::Left));
+        assert!(w.flow_reversed);
+        let stone = find(&w, El::Boulder).unwrap();
+        assert!(stone.0 < 4, "the stone went left: {stone:?}");
+        w.tick(NONE);
+        w.tick(go(Dir::Left));
+        assert!(!w.flow_reversed);
+    }
+
+    #[test]
+    fn the_lodestone_turns_the_fall_the_way_it_was_pushed() {
+        let mut w = world("WWWWWWW\nW  r  W\nW  .  W\nW@P   W\nWWWWWWW");
+        w.tick(go(Dir::Left));
+        assert_eq!(w.gravity, Dir::Left);
+        assert!(w.events.contains(&Event::GravityTurned));
+        for _ in 0..4 {
+            w.tick(NONE);
+        }
+        assert_eq!(w.at(1, 1), El::Boulder, "it fell left to the wall");
+        // up: stones fall to the ceiling, and are pushed sideways no more but up and down
+        let mut w = world("WWWWWW\nW    W\nW r  W\nW .@ W\nW  P W\nWWWWWW");
+        w.tick(go(Dir::Up));
+        assert_eq!(w.gravity, Dir::Up);
+        for _ in 0..3 {
+            w.tick(NONE);
+        }
+        assert_eq!(w.at(2, 1), El::Boulder);
+    }
+
+    #[test]
+    fn under_a_sideways_fall_stones_roll_off_round_things_and_are_pushed_up_or_down() {
+        let mut w = world("WWWWWW\nW    W\nWw rPW\nW    W\nWWWWWW");
+        w.gravity = Dir::Left;
+        w.tick(NONE);
+        w.tick(NONE);
+        // landed against the brick, then rolled off it (towards the fall's left: up)
+        let stone = find(&w, El::Boulder).or_else(|| find(&w, El::BoulderFalling)).unwrap();
+        assert_ne!(stone, (2, 2), "it rolled off the brick");
+        let mut w = world("WWWWW\nW   W\nW r W\nW P W\nWWWWW");
+        w.gravity = Dir::Left;
+        w.cells[w.w * 2 + 2] = El::Boulder;
+        // pushing up across a sideways fall works (in time)
+        for _ in 0..40 {
+            w.tick(go(Dir::Up));
+        }
+        assert_ne!(w.at(2, 2), El::Boulder);
+    }
+
+    #[test]
+    fn a_glitch_tile_is_wall_then_dirt_and_dug_as_dirt_it_is_gone() {
+        let mut w = world("WWWWW\nWP? W\nWWWWW");
+        let mut states = Vec::new();
+        for _ in 0..30 {
+            w.tick(NONE);
+            states.push(w.at(2, 1));
+        }
+        assert!(states.contains(&El::Glitch(true)) && states.contains(&El::Glitch(false)));
+        // walk into it until it is dirt: then it is dug
+        for _ in 0..30 {
+            w.tick(go(Dir::Right));
+        }
+        assert_eq!(find(&w, El::Player), Some((3, 1)));
+        assert!(!w.cells.iter().any(|e| matches!(e, El::Glitch(_))));
+    }
+
+    #[test]
+    fn the_cursor_types_boulders_and_goes_back_at_the_end_of_the_line() {
+        let mut w = world("WWWWWWWWWWWW\nW_         W\nW          W\nW          W\nWWWWWWWWWWWW");
+        let mut typed = 0;
+        let mut returned = false;
+        for _ in 0..200 {
+            w.tick(NONE);
+            typed += w.events.iter().filter(|&&e| e == Event::Typed).count();
+            returned |= w.events.contains(&Event::CarriageReturn);
+        }
+        assert!(typed > 5 && returned, "typed {typed}, returned {returned}");
+        // the boulders fell and piled below the line
+        assert!(w.cells[w.w * 3..w.w * 4].iter().any(|&e| e == El::Boulder));
+        // once the exit is open it stops
+        w.diamonds = w.quota;
+        let before = w.cells.clone();
+        w.tick(NONE);
+        let cursor = |c: &[El]| c.iter().position(|e| matches!(e, El::Cursor { .. }));
+        assert_eq!(cursor(&w.cells), cursor(&before));
+    }
+
+    #[test]
+    fn the_cave_scrolls_up_a_line_and_the_top_line_is_lost() {
+        let mut w = world("WWWWW\nW d W\nW P W\nW r W\nWWXWW");
+        w.scroll = 3;
+        w.scroll_left = 3;
+        for _ in 0..3 {
+            w.tick(NONE);
+        }
+        assert!(w.events.contains(&Event::Scrolled));
+        // the gem was lost off the top, the hero moved up with his line, the stone too,
+        // and the frame (the exit in it) stayed
+        assert_eq!(find(&w, El::Diamond), None);
+        assert_eq!(find(&w, El::Player), Some((2, 1)));
+        assert_eq!(w.player, Some(w.w + 2));
+        assert_eq!(w.at(2, 4), El::Outbox);
+        // the next line takes him off the top
+        for _ in 0..3 {
+            w.tick(NONE);
+        }
+        assert_eq!(w.player, None);
+        for _ in 0..3 {
+            w.tick(NONE);
+        }
+        assert_eq!(w.phase, Phase::Dead);
     }
 
     #[test]

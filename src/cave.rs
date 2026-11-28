@@ -16,6 +16,8 @@
 //! intermission: yes        optional; intermissions run faster
 //! trolls: 30               optional; seconds left when the thaw wakes the trolls
 //! mire: 64                 optional; chance in 256 a tick that mire lets a stone through
+//! scroll: 12               optional; the cave scrolls up a line every this many ticks,
+//!                          new lines dirt with the fill in it
 //! grid:
 //! ```
 //!
@@ -28,6 +30,10 @@
 //! - `t` a stone troll, asleep: a boulder until it wakes
 //! - `x` frost wall growing left or right, `v` up or down, `e` every way (the later
 //!   games' expanding walls); `s` mire (their slime)
+//! - `1` `2` `3` rune keys, `4` `5` `6` the doors they open (`1` opens one `4`)
+//! - `<` `>` ice flow running left or right, `%` the flow lever that turns them all
+//! - `@` the lodestone: walk into it and things fall the way you pushed
+//! - `?` a glitch tile, wall and dirt by turns; `_` the typing cursor
 //! - `P` the inbox, where the player arrives; `X` the exit
 
 use crate::engine::{Dir, El, Grow};
@@ -54,6 +60,15 @@ pub enum Tile {
     Frost(Grow),
     /// Mire (slime): stones and gems sink through it.
     Mire,
+    /// A rune key (0 to 2) and the door it opens.
+    Key(u8),
+    Door(u8),
+    /// Ice flow running left or right, and the lever that turns them.
+    Flow(Dir),
+    FlowLever,
+    Lodestone,
+    Glitch,
+    Cursor,
 }
 
 impl Tile {
@@ -77,6 +92,18 @@ impl Tile {
             'v' => Tile::Frost(Grow::Upright),
             'e' => Tile::Frost(Grow::All),
             's' => Tile::Mire,
+            '1' => Tile::Key(0),
+            '2' => Tile::Key(1),
+            '3' => Tile::Key(2),
+            '4' => Tile::Door(0),
+            '5' => Tile::Door(1),
+            '6' => Tile::Door(2),
+            '<' => Tile::Flow(Dir::Left),
+            '>' => Tile::Flow(Dir::Right),
+            '%' => Tile::FlowLever,
+            '@' => Tile::Lodestone,
+            '?' => Tile::Glitch,
+            '_' => Tile::Cursor,
             _ => return None,
         })
     }
@@ -94,6 +121,8 @@ impl Tile {
             "butterfly" => Tile::Butterfly(Dir::Down),
             "amoeba" => Tile::Amoeba,
             "troll" => Tile::Troll,
+            "glitch" => Tile::Glitch,
+            "mire" => Tile::Mire,
             _ => return None,
         })
     }
@@ -119,6 +148,14 @@ impl Tile {
             Tile::Frost(Grow::Upright) => 'v',
             Tile::Frost(Grow::All) => 'e',
             Tile::Mire => 's',
+            Tile::Key(k) => (b'1' + k.min(2)) as char,
+            Tile::Door(k) => (b'4' + k.min(2)) as char,
+            Tile::Flow(Dir::Right) => '>',
+            Tile::Flow(_) => '<',
+            Tile::FlowLever => '%',
+            Tile::Lodestone => '@',
+            Tile::Glitch => '?',
+            Tile::Cursor => '_',
         }
     }
 
@@ -140,6 +177,13 @@ impl Tile {
             Tile::Exit => "exit",
             Tile::Frost(_) => "frost",
             Tile::Mire => "mire",
+            Tile::Key(_) => "key",
+            Tile::Door(_) => "door",
+            Tile::Flow(_) => "flow",
+            Tile::FlowLever => "lever",
+            Tile::Lodestone => "lodestone",
+            Tile::Glitch => "glitch",
+            Tile::Cursor => "cursor",
         }
     }
 
@@ -160,6 +204,14 @@ impl Tile {
             Tile::Exit => El::Outbox,
             Tile::Frost(g) => El::Frost(g),
             Tile::Mire => El::Mire,
+            Tile::Key(k) => El::Key(k),
+            Tile::Door(k) => El::Door(k),
+            Tile::Flow(d) => El::Flow(d),
+            Tile::FlowLever => El::FlowLever,
+            Tile::Lodestone => El::Lodestone,
+            Tile::Glitch => El::Glitch(true),
+            // the world gives it its home column
+            Tile::Cursor => El::Cursor { home: 0, wait: 0 },
         }
     }
 }
@@ -179,6 +231,8 @@ pub struct Cave {
     pub troll_secs: u32,
     /// The chance in 256 that mire lets a stone through each tick (256: always).
     pub mire: u16,
+    /// Ticks between the cave scrolling up a line; 0, it stays still.
+    pub scroll: u32,
     pub intermission: bool,
     pub w: usize,
     pub h: usize,
@@ -253,6 +307,7 @@ pub fn parse(text: &str) -> Result<Cave, String> {
         amoeba_secs: 0,
         troll_secs: crate::engine::TROLL_SECS,
         mire: 256,
+        scroll: 0,
         intermission: false,
         w: 0,
         h: 0,
@@ -306,6 +361,7 @@ pub fn parse(text: &str) -> Result<Cave, String> {
             "amoeba" => cave.amoeba_secs = num(v)?,
             "trolls" => cave.troll_secs = num(v)?,
             "mire" => cave.mire = num(v)?.min(256) as u16,
+            "scroll" => cave.scroll = num(v)?,
             "intermission" => cave.intermission = v == "yes",
             "author" => cave.author = v.to_string(),
             _ => return Err(format!("unknown key {key:?}")),
@@ -385,6 +441,9 @@ pub fn to_text(c: &Cave) -> String {
     }
     if c.mire != 256 {
         out += &format!("mire: {}\n", c.mire);
+    }
+    if c.scroll > 0 {
+        out += &format!("scroll: {}\n", c.scroll);
     }
     if c.intermission {
         out += "intermission: yes\n";

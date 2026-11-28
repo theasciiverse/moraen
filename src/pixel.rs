@@ -83,6 +83,9 @@ type Rgb = [u8; 3];
 
 const SPACE: Rgb = [8, 7, 10];
 
+/// The rune colours, key and door alike: ember red, moss green, ice blue.
+pub const RUNES: [Rgb; 3] = [[236, 84, 64], [120, 220, 96], [96, 170, 255]];
+
 fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t.clamp(0.0, 1.0)) as u8)
 }
@@ -534,6 +537,140 @@ fn hatching(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, n: u8) {
     }
 }
 
+/// A rune key: a ring and a bit, in its rune colour, with a glint.
+fn key(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, col: Rgb, glint: bool) {
+    let rows: &[&str] = match a {
+        8 => &["........", ".ooo....", "o...o...", "o...oooo", ".ooo..o.", "......o.", "........", "........"],
+        6 => &["......", ".oo...", "o..ooo", ".oo.o.", "......", "......"],
+        _ => &["....", "oo..", "oooo", "...o"],
+    };
+    let hi = mix(col, [255, 255, 255], 0.5);
+    cv.sprite(x0, y0 + k * (a / 6), k, rows, false, |c| (c == 'o').then_some(col));
+    if glint {
+        cv.block(x0 + k, y0 + k * (1 + a / 6), k, hi);
+    }
+}
+
+/// A rune door: a dark stone slab with its rune cut in and glowing.
+fn rune_door(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, col: Rgb) {
+    for v in 0..a {
+        for u in 0..a {
+            let edge = u == 0 || v == 0 || u == a - 1 || v == a - 1;
+            let c = if edge { [70, 64, 60] } else { [44, 40, 38] };
+            cv.block(x0 + u * k, y0 + v * k, k, c);
+        }
+    }
+    // the rune: a stave with two branches
+    let m = a / 2;
+    for v in 1..a - 1 {
+        cv.block(x0 + m * k, y0 + v * k, k, col);
+    }
+    for d in 1..(a / 3).max(2) {
+        cv.block(x0 + (m - d) * k, y0 + (1 + d) * k, k, col);
+        cv.block(x0 + (m + d) * k, y0 + (1 + d) * k, k, col);
+    }
+}
+
+/// Ice flow: a band of blue ice with pale stripes running the way it carries.
+fn ice_flow(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, right: bool, t: u64) {
+    let shift = (t % a as u64) as i32;
+    for v in 0..a {
+        for u in 0..a {
+            let along = if right { u - shift } else { u + shift };
+            let stripe = (along - v.min(a - 1 - v)).rem_euclid(a.max(4) / 2) == 0;
+            let c = if v == 0 {
+                [210, 240, 255]
+            } else if v == a - 1 {
+                [30, 60, 100]
+            } else if stripe {
+                [170, 215, 245]
+            } else {
+                [70, 120, 170]
+            };
+            cv.block(x0 + u * k, y0 + v * k, k, c);
+        }
+    }
+}
+
+/// The flow lever: a handle on a brick pivot, leaning the way it was last pulled.
+fn lever(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, pulled: bool) {
+    cv.sprite(x0, y0, k, brick(a), false, brick_pal(None));
+    let base = (a - 2, a / 2);
+    for s in 0..a - 2 {
+        let u = if pulled { base.1 - s / 2 } else { base.1 + s / 2 };
+        cv.block(x0 + u.clamp(0, a - 1) * k, y0 + (base.0 - s) * k, k, [230, 190, 80]);
+    }
+    let top = if pulled { base.1 - (a - 3) / 2 } else { base.1 + (a - 3) / 2 };
+    cv.block(x0 + top.clamp(0, a - 1) * k, y0 + k, k, [255, 236, 150]);
+}
+
+/// The lodestone: dark iron ore with magenta veins and an arrow the way things fall.
+fn lodestone(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, tx: usize, ty: usize, g: Dir, t: u64) {
+    for v in 0..a {
+        for u in 0..a {
+            let h = hash(u + tx as i32 * a, v + ty as i32 * a, 11) % 10;
+            let c = if h == 0 { [200, 80, 190] } else if h < 3 { [70, 60, 80] } else { [46, 40, 54] };
+            cv.block(x0 + u * k, y0 + v * k, k, c);
+        }
+    }
+    let lit = mix([255, 120, 230], [255, 230, 250], ((t / 3) % 2) as f32 * 0.5);
+    let c = (a - 1) / 2;
+    // an arrow pointing down: a shaft and a head, then turned the way things fall
+    let mut pts: Vec<(i32, i32)> = (1..a - 1).map(|v| (c, v)).collect();
+    for d in 1..=(a / 4).max(1) {
+        pts.push((c - d, a - 2 - d));
+        pts.push((c + d, a - 2 - d));
+    }
+    for (u, v) in pts {
+        let (u, v) = match g {
+            Dir::Down => (u, v),
+            Dir::Up => (u, a - 1 - v),
+            Dir::Right => (v, u),
+            Dir::Left => (a - 1 - v, u),
+        };
+        cv.block(x0 + u.clamp(0, a - 1) * k, y0 + v.clamp(0, a - 1) * k, k, lit);
+    }
+}
+
+/// A glitch tile: as wall, torn colour bars that jump about; as dirt, till with a
+/// bad scan line through it.
+#[allow(clippy::too_many_arguments)]
+fn glitch(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, tx: usize, ty: usize, solid: bool, t: u64) {
+    if !solid {
+        dirt(cv, x0, y0, a, k, tx, ty);
+        let v = (hash(tx as i32, ty as i32, t / 5) % a as u32) as i32;
+        for u in 0..a {
+            cv.block(x0 + u * k, y0 + v * k, k, [90, 150, 150]);
+        }
+        return;
+    }
+    for v in 0..a {
+        let tear = hash(v + ty as i32 * a, tx as i32, t / 2) % 4;
+        for u in 0..a {
+            let c = match (hash(u + tear as i32, v + ty as i32 * a, t / 2 + tx as u64) % 8, tear) {
+                (0, _) => [255, 255, 255],
+                (1..=3, 0 | 1) => [255, 50, 210],
+                (1..=3, _) => [50, 230, 255],
+                (4 | 5, _) => [60, 20, 80],
+                _ => [24, 16, 40],
+            };
+            cv.block(x0 + u * k, y0 + v * k, k, c);
+        }
+    }
+}
+
+/// The typing cursor: a phosphor-green block that blinks.
+fn cursor_block(cv: &mut Canvas, x0: i32, y0: i32, a: i32, k: i32, t: u64) {
+    if t % 6 >= 4 {
+        return;
+    }
+    for v in 1..a - 1 {
+        for u in 0..a {
+            cv.block(x0 + u * k, y0 + v * k, k, if v == a - 2 { [140, 255, 160] } else { [70, 230, 100] });
+        }
+    }
+}
+
 // ---- drawing ---------------------------------------------------------------------
 
 /// Draw the cave at a pixel size into `area`, the top-left of the view at cave pixel
@@ -592,6 +729,13 @@ pub fn draw(world: &World, zoom: Zoom, cam: (i32, i32), area: Rect, covered: Opt
                 El::Blast { stage, diamonds, rubble } => blast(&mut cv, x0, y0, a, k, tx, ty, stage, diamonds, rubble, t),
                 El::Frost(_) => frost(&mut cv, x0, y0, a, k, tx, ty),
                 El::Mire => mire(&mut cv, x0, y0, a, k, tx, ty, frame),
+                El::Key(n) => key(&mut cv, x0, y0, a, k, RUNES[n as usize % 3], (frame / 4 + i as u64 * 5) % 19 == 0),
+                El::Door(n) => rune_door(&mut cv, x0, y0, a, k, RUNES[n as usize % 3]),
+                El::Flow(d) => ice_flow(&mut cv, x0, y0, a, k, (d == Dir::Right) != world.flow_reversed, t),
+                El::FlowLever => lever(&mut cv, x0, y0, a, k, world.flow_reversed),
+                El::Lodestone => lodestone(&mut cv, x0, y0, a, k, tx, ty, world.gravity, frame),
+                El::Glitch(solid) => glitch(&mut cv, x0, y0, a, k, tx, ty, solid, frame),
+                El::Cursor { .. } => cursor_block(&mut cv, x0, y0, a, k, t),
             }
         }
     }

@@ -787,6 +787,20 @@ impl Session {
             put(" MEN ", dim);
             put(&self.lives.to_string(), green);
             put(&format!(" L{}", self.level), dim);
+            // rune keys carried, and the fall when the lodestone has turned it
+            for (k, &n) in w.keys.iter().enumerate() {
+                for _ in 0..n.min(3) {
+                    put(" o=", Style::new().fg(glyph::rune(k as u8)).add_modifier(Modifier::BOLD));
+                }
+            }
+            if w.gravity != Dir::Down {
+                let arrow = match w.gravity {
+                    Dir::Up => " FALL ^",
+                    Dir::Left => " FALL <",
+                    _ => " FALL >",
+                };
+                put(arrow, Style::new().fg(Color::Rgb(255, 120, 220)).add_modifier(Modifier::BOLD));
+            }
             let name = format!(" {} {}", self.label(self.index), self.cave.name.to_uppercase());
             let right = (x0 + cave_area.width).saturating_sub(name.chars().count() as u16);
             if right > x {
@@ -902,6 +916,13 @@ impl Session {
         const GEM: [&str; 5] = ["..#..", ".###.", "#####", ".###.", "..#.."];
         const GLASS: [&str; 5] = ["#####", ".###.", "..#..", ".#.#.", "#####"];
         const MAN: [&str; 5] = [".###.", "#####", ".#.#.", ".###.", "#...#"];
+        const KEY: [&str; 5] = [".#...", "#.#..", ".####", "...#.", "....."];
+        const FALL: [[&str; 5]; 4] = [
+            ["..#..", ".###.", "#.#.#", "..#..", "..#.."],
+            ["..#..", "...#.", "#####", "...#.", "..#.."],
+            ["..#..", "..#..", "#.#.#", ".###.", "..#.."],
+            ["..#..", ".#...", "#####", ".#...", "..#.."],
+        ];
         let grey: font::Rgb = [120, 120, 130];
         let cyan: font::Rgb = [90, 230, 255];
         let amber: font::Rgb = [255, 176, 0];
@@ -920,7 +941,7 @@ impl Session {
             Text(String, font::Rgb),
             Gap,
         }
-        let parts = [
+        let mut parts = vec![
             Part::Icon(&GEM, gem_col),
             Part::Text(format!("{:02}/{:02}", w.diamonds, w.quota), gem_col),
             Part::Text(format!("*{}", w.value), grey),
@@ -934,6 +955,15 @@ impl Session {
             Part::Text(format!("{}", self.lives), green),
             Part::Text(format!("L{}", self.level), grey),
         ];
+        for (k, &n) in w.keys.iter().enumerate() {
+            for _ in 0..n.min(3) {
+                parts.push(Part::Icon(&KEY, pixel::RUNES[k]));
+            }
+        }
+        if w.gravity != Dir::Down {
+            let f = [Dir::Up, Dir::Right, Dir::Down, Dir::Left].iter().position(|&d| d == w.gravity).unwrap_or(2);
+            parts.push(Part::Icon(&FALL[f], [255, 120, 220]));
+        }
         let part_w = |p: &Part| match p {
             Part::Icon(..) => 5,
             Part::Text(t, _) => font::width(t, 1),
@@ -1065,7 +1095,7 @@ impl Session {
     fn snapshot_log(&self) {
         let w = &self.world;
         debug!(
-            "state {:?} phase {:?} tick {} player {:?} facing {:?} diamonds {}/{} time {} score {} lives {} magic {:?} amoeba_fast {} paused {}",
+            "state {:?} phase {:?} tick {} player {:?} facing {:?} diamonds {}/{} time {} score {} lives {} magic {:?} amoeba_fast {} keys {:?} gravity {:?} flow_reversed {} scrolled {} paused {}",
             self.state,
             w.phase,
             w.ticks,
@@ -1078,6 +1108,10 @@ impl Session {
             self.lives,
             w.magic,
             w.amoeba_fast,
+            w.keys,
+            w.gravity,
+            w.flow_reversed,
+            w.scrolled,
             self.paused
         );
     }

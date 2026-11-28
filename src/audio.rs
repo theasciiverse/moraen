@@ -62,6 +62,15 @@ pub enum Sfx {
     Frost,
     /// A stone sinks through mire: a gloop.
     Sank,
+    /// A rune key taken: a little chime; a rune door opening: stone grinding.
+    Key,
+    RuneDoor,
+    /// A lever pulled: a clunk; the lodestone turning the fall: a low hum.
+    Lever,
+    Lodestone,
+    /// The cave scrolling up a line: a soft carriage feed; the cursor typing.
+    Feed,
+    Type,
     Died,
     TimeUp,
     /// Out through the doors.
@@ -74,9 +83,15 @@ pub enum Sfx {
     GameOver,
 }
 
-pub const ALL_SFX: [Sfx; 30] = [
+pub const ALL_SFX: [Sfx; 36] = [
     Sfx::Frost,
     Sfx::Sank,
+    Sfx::Key,
+    Sfx::RuneDoor,
+    Sfx::Lever,
+    Sfx::Lodestone,
+    Sfx::Feed,
+    Sfx::Type,
     Sfx::Dig,
     Sfx::Gem,
     Sfx::GemExtra,
@@ -174,7 +189,7 @@ impl Audio {
         }
         let i = ALL_SFX.iter().position(|&s| s == sfx).unwrap_or(0);
         let gap = match sfx {
-            Sfx::Thud | Sfx::Tink | Sfx::Dig | Sfx::Frost => 45,
+            Sfx::Thud | Sfx::Tink | Sfx::Dig | Sfx::Frost | Sfx::Type => 45,
             Sfx::Boom => 90,
             Sfx::RunePass => 60,
             _ => 25,
@@ -221,6 +236,13 @@ pub fn sfx_for(e: Event, extra: bool) -> Option<Sfx> {
         Event::TrollCrushed => Sfx::Oof,
         Event::Frost => Sfx::Frost,
         Event::Sank => Sfx::Sank,
+        Event::Key => Sfx::Key,
+        Event::DoorOpened => Sfx::RuneDoor,
+        Event::FlowTurned => Sfx::Lever,
+        Event::GravityTurned => Sfx::Lodestone,
+        Event::Scrolled => Sfx::Feed,
+        Event::Typed => Sfx::Type,
+        Event::CarriageReturn => return None,
         Event::Died => Sfx::Died,
         Event::Won => Sfx::Out,
         Event::TimeUp => Sfx::TimeUp,
@@ -453,6 +475,14 @@ pub fn render_sfx(s: Sfx) -> Vec<f32> {
         Sfx::Frost => chord(&[synth(0.09, 67, |t, n| n.next() * (-t * 90.0).exp() * if (t * 300.0) as i32 % 3 == 0 { 0.25 } else { 0.08 }), bell(3520.0, 0.12, 35.0, 0.02)]),
         // a stone sinking through bog: a low wet bubble
         Sfx::Sank => chord(&[glide(0.22, 220.0, 90.0, 0.2, sine), glide(0.12, 600.0, 300.0, 0.05, sine)]),
+        Sfx::Key => chord(&[bell(1760.0, 0.25, 14.0, 0.08), after(Vec::new(), 0.06, bell(2637.0, 0.3, 12.0, 0.07))]),
+        Sfx::RuneDoor => chord(&[rumble(0.45, 90.0, 60.0, 0.22, 91), glide(0.4, 110.0, 82.0, 0.06, saw)]),
+        Sfx::Lever => chord(&[synth(0.05, 13, |t, n| n.next() * (-t * 120.0).exp() * 0.3), glide(0.08, 300.0, 180.0, 0.12, square)]),
+        Sfx::Lodestone => chord(&[glide(0.6, 55.0, 41.0, 0.2, sine), glide(0.6, 110.0, 82.0, 0.07, tri)]),
+        // a teleprinter's line feed: a short ratchet
+        Sfx::Feed => synth(0.08, 29, |t, n| n.next() * (-t * 50.0).exp() * if (t * 400.0) as i32 % 4 == 0 { 0.18 } else { 0.03 }),
+        // a key striking: a click with a tap of metal
+        Sfx::Type => chord(&[synth(0.03, 7, |t, n| n.next() * (-t * 260.0).exp() * 0.25), bell(2200.0, 0.04, 90.0, 0.03)]),
         Sfx::ExtraLife => tune(&[(72.0, 0.08), (76.0, 0.08), (79.0, 0.08), (84.0, 0.08), (88.0, 0.3)], 0.12, square),
         Sfx::MenuMove => tune(&[(79.0, 0.04)], 0.06, tri),
         Sfx::MenuGo => tune(&[(74.0, 0.06), (81.0, 0.06), (86.0, 0.2)], 0.1, square),

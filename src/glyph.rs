@@ -23,6 +23,12 @@ const BUTTERFLY: Color = Color::Rgb(220, 100, 255);
 const AMOEBA: Color = Color::Rgb(90, 220, 90);
 const AMOEBA_BG: Color = Color::Rgb(20, 60, 20);
 
+/// The three rune colours: a key and the doors it opens share one.
+pub fn rune(k: u8) -> Color {
+    let [r, g, b] = crate::pixel::RUNES[k as usize % 3];
+    Color::Rgb(r, g, b)
+}
+
 /// Which part of the cave is on screen: the top-left tile.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Camera {
@@ -131,6 +137,34 @@ pub fn look(world: &World, i: usize) -> (&'static str, Style) {
             let g = ["~~", "~-", "-~", "~~"][(phase(world, i, 6) % 4) as usize];
             (g, s(Color::Rgb(150, 160, 90)).bg(Color::Rgb(46, 40, 22)))
         }
+        El::Key(k) => ("o=", s(rune(k)).add_modifier(Modifier::BOLD)),
+        El::Door(k) => ("[]", s(rune(k)).bg(Color::Rgb(40, 36, 34)).add_modifier(Modifier::BOLD)),
+        // ice flow: chevrons running the way it carries
+        El::Flow(d) => {
+            let right = (d == Dir::Right) != world.flow_reversed;
+            let f = (t / 2 % 2) as usize;
+            let g = if right { [">-", "->"][f] } else { ["<-", "-<"][f] };
+            (g, s(Color::Rgb(200, 235, 255)).bg(Color::Rgb(40, 80, 120)))
+        }
+        El::FlowLever => (if world.flow_reversed { "\\o" } else { "o/" }, s(Color::Rgb(255, 200, 80)).bg(Color::Rgb(60, 40, 30)).add_modifier(Modifier::BOLD)),
+        // the lodestone shows which way things fall
+        El::Lodestone => {
+            let g = match world.gravity {
+                Dir::Down => "@v",
+                Dir::Up => "@^",
+                Dir::Left => "@<",
+                Dir::Right => "@>",
+            };
+            (g, s(Color::Rgb(255, 120, 220)).bg(Color::Rgb(50, 30, 60)).add_modifier(Modifier::BOLD))
+        }
+        // a glitch tile: torn wall, or dirt with a bad line through it
+        El::Glitch(true) => {
+            let g = ["#%", "%&", "&$", "$#"][(phase(world, i, 1) % 4) as usize];
+            (g, s([Color::Rgb(255, 60, 220), Color::Rgb(60, 240, 255)][(t / 3 % 2) as usize]).bg(Color::Rgb(40, 20, 50)))
+        }
+        El::Glitch(false) => ("░░", s(Color::Rgb(122, 150, 140))),
+        // the typing cursor blinks
+        El::Cursor { .. } => (if t % 6 < 4 { "██" } else { "  " }, s(Color::Rgb(90, 255, 120))),
         // the inbox flashes against a steel look until it opens
         El::Inbox => {
             if t % 2 == 0 { ("▓▓", s(Color::White)) } else { ("▓▓", s(STEEL)) }
