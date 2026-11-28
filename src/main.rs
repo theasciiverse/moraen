@@ -13,6 +13,8 @@
 //! text, or writes it as an image (one pixel per half-block).
 
 mod audio;
+#[cfg(test)]
+mod bot;
 mod browse;
 mod cave;
 mod editor;
@@ -57,7 +59,7 @@ fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
     let level = arg("--level").and_then(|v| v.parse().ok()).unwrap_or(1u32).clamp(1, 5);
-    // a cave by its place in the world, 1 to 20 counting intermissions
+    // a cave by its place in the campaign, from 1, counting intermissions
     let cave = arg("--cave").and_then(|v| v.parse::<usize>().ok()).map(|c| c.clamp(1, cave::FILES.len()) - 1);
     let flag = |name: &str| args.iter().any(|a| a == name);
     let mut gfx = if flag("--glyphs") {
@@ -578,7 +580,7 @@ impl Session {
         if dir.is_some() {
             self.sounds.push(Sfx::MenuMove);
         }
-        // the first world's starts, then OTHER CAVES and MAKE A CAVE
+        // the worlds' starts, then OTHER CAVES and MAKE A CAVE
         let rows = cave::STARTS.len() + 2;
         match dir {
             Some(Dir::Up) => self.menu_start = (self.menu_start + rows - 1) % rows,
@@ -614,7 +616,8 @@ impl Session {
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
         let bottom = area.y + area.height;
         // the menu needs 11 rows; the logo and the little cave take what is left
-        let menu_rows = 14u16;
+        let n = cave::STARTS.len() as u16;
+        let menu_rows = 9 + n;
         // and the tag line under the logo takes two
         let spare = area.height.saturating_sub(menu_rows + 3);
         let scale = (1..=4).rev().find(|&k| font::width("MORAEN", k) + 4 <= area.width as i32 && (font::H * k + k + 1) / 2 + 2 <= spare as i32).unwrap_or(0);
@@ -667,19 +670,19 @@ impl Session {
         for (k, &i) in cave::STARTS.iter().enumerate() {
             let c = cave::load(i);
             let sel = k == self.menu_start;
-            let s = format!("{} {:<8} {:<12}{}", if sel { ">" } else { " " }, cave::label(i), c.name.to_uppercase(), if sel { "<" } else { " " });
+            let s = format!("{} {:<8} {:<14}{}", if sel { ">" } else { " " }, cave::label(i), c.name.to_uppercase(), if sel { "<" } else { " " });
             line(buf, y + 1 + k as u16, &s, if sel { amber } else { green });
         }
         for (k, label) in ["OTHER CAVES", "MAKE A CAVE"].iter().enumerate() {
             let sel = self.menu_start == cave::STARTS.len() + k;
-            line(buf, y + 6 + k as u16, &format!("{} {:<21} {}", if sel { ">" } else { " " }, label, if sel { "<" } else { " " }), if sel { amber } else { green });
+            line(buf, y + n + 1 + k as u16, &format!("{} {:<22} {}", if sel { ">" } else { " " }, label, if sel { "<" } else { " " }), if sel { amber } else { green });
         }
-        line(buf, y + 9, &format!("LEVEL  < {} >", self.menu_level), amber);
+        line(buf, y + n + 4, &format!("LEVEL  < {} >", self.menu_level), amber);
         if self.best > 0 {
-            line(buf, y + 10, &format!("BEST {:06}", self.best), green);
+            line(buf, y + n + 5, &format!("BEST {:06}", self.best), green);
         }
-        line(buf, y + 12, "up/down where   left/right level   Space or Enter to dig", dim);
-        line(buf, y + 13, "G graphics   M sound   N music   Esc quit", dim);
+        line(buf, y + n + 7, "up/down where   left/right level   Space or Enter to dig", dim);
+        line(buf, y + n + 8, "G graphics   M sound   N music   Esc quit", dim);
     }
 
     fn draw_card(&self, area: Rect, buf: &mut Buffer) {
@@ -689,7 +692,7 @@ impl Session {
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
         let y = area.y + area.height.saturating_sub(7) / 2;
         let rows: [(String, Style); 5] = [
-            (self.label(self.index), dim),
+            (self.set.is_none().then(|| format!("{}   {}", cave::world_of(self.index).to_uppercase(), self.label(self.index))).unwrap_or_else(|| self.label(self.index)), dim),
             (self.cave.name.to_uppercase(), amber),
             (self.cave.about.clone(), green),
             (format!("level {}   {} diamonds   {} seconds   {} men", self.level, self.world.quota, self.world.time_left, self.lives), dim),

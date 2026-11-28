@@ -1,0 +1,30 @@
+name: Pingo
+about: frost creeps into every space; dig in from the far end
+value: 10 15
+quota: 16 17 18 19 20
+time: 150 140 130 120 110
+seed: 245 141 146 100 37
+fill: boulder 22, diamond 3
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:................................v..W
+W:::................................v..W
+W....x  d  d  d  d  d  .............v..W
+W...wwwwwwwwwwwwwwww...................W
+W......................................W
+W......................................W
+W....................  d  d  d  d  d  xW
+W....................wwwwwwwwwwwwwwwww.W
+W......................................W
+W......................................W
+W..x d d d d d d d d ..................W
+W.wwwwwwwwwwwwwwwww....................W
+W......................................W
+W......................................W
+W...................  d  d  d  d  d  dxW
+W...................wwwwwwwwwwwwwwwwww.W
+W...........v..........................W
+W...........v........................X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

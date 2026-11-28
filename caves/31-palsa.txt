@@ -1,0 +1,31 @@
+name: Palsa
+about: the pools again, and frost that freezes every tunnel shut behind you
+value: 10 15
+quota: 16 17 18 19 20
+time: 160 150 140 130 120
+seed: 6 240 57 201 72
+fill: boulder 24, diamond 4
+mire: 48
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:..........v........................W
+W:::..wwwwww..v....wwwwwww.....wwwww...W
+W.....wddddw..v....wddrddw.....wdddw...W
+W.....wssssw..v....wsssssw.....wsssw...W
+W.....w    w.......w     w.v...w   w...W
+W.....w    :.......w     :.v...w   :...W
+W.....wwwwww.......wwwwwww.v...wwwww...W
+W..........................v...........W
+W..x................................x..W
+W...................x..................W
+W......................................W
+W.....wwwwww.......wwwwww.....wwwwww...W
+W.....wdrddw..v....wddddw.....wdddrw...W
+W.....wssssw..v....wssssw..v..wssssw...W
+W.....w    w..v....w    w..v..w    w...W
+W.....w    :..v....w    :..v..w    :...W
+W.....wwwwww.......wwwwww..v..wwwwww...W
+W....................................X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

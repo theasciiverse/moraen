@@ -1,0 +1,30 @@
+name: Ice Flow
+about: the ice still flows; pull the lever when the top run is done
+value: 10 15
+quota: 22 23 24 25 26
+time: 150 140 130 120 110
+seed: 38 177 147 44 176
+fill: boulder 18, diamond 3
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:...................................W
+W:::...................................W
+W........wwwwwwwwwwwwwwwwwwwwwwwwwwww..W
+W........  ddrddrdddrdd d dd dd     w..W
+W.....w   <<<<<<<<<<<<<<<<<<<<<<<<<<w..W
+W.....w   w............................W
+W.....w   w............................W
+W.....w   :............................W
+W.....wwwww.........%..................W
+W......................................W
+W......................................W
+W....wwwwwwwwwwwwwwwwwwwwwwwwwwww......W
+W....  dd dd dd rd dd dd d d dd w......W
+W.w   >>>>>>>>>>>>>>>>>>>>>>>>>>w......W
+W.w   w................................W
+W.w   w................................W
+W.w   :................................W
+W.wwwww..............................X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

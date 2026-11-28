@@ -43,7 +43,8 @@ plan (2026-10-05) is still to build.
 - [x] Slime and expanding wall (BD2) in the engine, as mire and frost walls
   (working names), in the editor and read from imported caves (2026-11-28;
   over GDash's bundled `.bd` files, playable caves went from about 500 to 663)
-- [ ] A world that brings them in
+- [x] A world that brings them in: the Fens, ten caves (2026-11-28), every one
+  won at every level by the route bot in the tests
 - [ ] Picks from the later games (keys and doors, conveyors, gravity switch,
   bombs, acid, ...), a few per world
 - [ ] The terminal worlds: a cave that scrolls up like output, glitch tiles,

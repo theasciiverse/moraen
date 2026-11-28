@@ -1,0 +1,31 @@
+name: Flark
+about: the keys are in the bog, and fireflies in the hollows round it
+value: 10 15
+quota: 16 17 18 19 20
+time: 160 150 140 130 120
+seed: 85 119 141 245 95
+fill: boulder 24, diamond 4
+mire: 40
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:...........:::::::.................W
+W:::..wwwwww...:f    :...wwwwww........W
+W.....wdrddw...:     :...wddrdw........W
+W.....wssssw...:     :...wssssw........W
+W.....w    w...:::::::...w    w........W
+W.....w   1:.............w   2:.::::::.W
+W.....wwwwww.............wwwwww.:f   :.W
+W...............................:    :.W
+W...............................::::::.W
+W......................................W
+W..............wwwwwwwwwww..wwwwwwwwwwwW
+W..::::::::..::w:d::d::d:w::w:d::d::d:wW
+W..:f     :..::w:::::::::w::w:::::::::wW
+W..:      :..::4::d::d:::w::5::d::d:::wW
+W..:      :..::w:::::::::w::w:::::::::wW
+W..::::::::..::w:d::d::d:w::w:d::d::d:wW
+W..............w:::::::::w..w:::::::::wW
+W.X............wwwwwwwwwww..wwwwwwwwwwwW
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

@@ -1,0 +1,30 @@
+name: Undercroft
+about: the keys are riding the ice; the lever brings the far one home
+value: 10 15
+quota: 18 19 20 21 22
+time: 160 150 140 130 120
+seed: 39 109 74 155 121
+fill: boulder 22, diamond 3
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::.............................:::...W
+W:P:.............................:%:...W
+W:::.............................:::...W
+W........wwwwwwwwwwwwwwwwwwwwww........W
+W........  d 1 d d d..........w........W
+W.....w   <<<<<<<<<<<<<<<<<<<<w........W
+W.....w   w............................W
+W.....w   :............................W
+W.....wwwww............................W
+W............wwwwwwwwwwwwwwwwwwwwwwww..W
+W............ d 2 d d d d...........w..W
+W.........w   >>>>>>>>>>>>>>>>>>>>>>w..W
+W.........w   w........................W
+W...:::::.w   :........................W
+W...:::::.wwwww........................W
+W.wwww4wwww.....::wwwwwwwwwwww.........W
+W.wd:d:d:dw.....::wdd::dd::ddw.........W
+W.w:::::::w.....::5::::::::::w.........W
+W.w:d:d:d:w.....::wd::dd::dd:w.......X.W
+W.wwwwwwwww.....::wwwwwwwwwwww.........W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

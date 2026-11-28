@@ -1,0 +1,31 @@
+name: Fen
+about: the bog keeps its gems; dig under and wait for them to sink
+value: 10 15
+quota: 13 14 15 16 17
+time: 150 140 130 120 110
+seed: 103 105 221 29 65
+fill: boulder 26, diamond 4
+mire: 40
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:...................................W
+W:::..wwwwww.....wwwwww.....wwwwwww....W
+W.....wddddw.....wdrddw.....wdddrdw....W
+W.....wssssw.....wssssw.....wsssssw....W
+W.....w    w.....w    w.....w     w....W
+W.....w    :.....w    :.....w     :....W
+W.....wwwwww.....wwwwww.....wwwwwww....W
+W......................................W
+W......................................W
+W......................................W
+W....wwwwwww................wwwwwww....W
+W....wddrddw.....wwwwww.....wdrdddw....W
+W....wsssssw.....wddddw.....wsssssw....W
+W....w     w.....wssssw.....w     w....W
+W....w     :.....w    w.....w     :....W
+W....wwwwwww.....w    :.....wwwwwww....W
+W................wwwwww................W
+W....................................X.W
+W......................................W
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

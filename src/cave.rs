@@ -244,9 +244,10 @@ pub struct Cave {
     pub levels: Vec<Vec<Vec<Tile>>>,
 }
 
-/// The first world, in play order: four caves, then an intermission, five times;
-/// the last group brings the stone trolls.
-pub const FILES: [&str; 25] = [
+/// The campaign, in play order: four caves, then an intermission, again and again.
+/// The Moraine (the first 25; its last group brings the stone trolls), then the
+/// Fens (mire, frost, rune keys and doors, ice flow).
+pub const FILES: [&str; 35] = [
     include_str!("../caves/01-first-thaw.txt"),
     include_str!("../caves/02-erratic.txt"),
     include_str!("../caves/03-drumlin.txt"),
@@ -272,10 +273,29 @@ pub const FILES: [&str; 25] = [
     include_str!("../caves/23-tarn.txt"),
     include_str!("../caves/24-bergschrund.txt"),
     include_str!("../caves/25-ablation.txt"),
+    include_str!("../caves/26-fen.txt"),
+    include_str!("../caves/27-pingo.txt"),
+    include_str!("../caves/28-rune-hall.txt"),
+    include_str!("../caves/29-ice-flow.txt"),
+    include_str!("../caves/30-sump.txt"),
+    include_str!("../caves/31-palsa.txt"),
+    include_str!("../caves/32-undercroft.txt"),
+    include_str!("../caves/33-flark.txt"),
+    include_str!("../caves/34-old-halls.txt"),
+    include_str!("../caves/35-meltwater.txt"),
 ];
 
 /// Where a new game may start: the first cave after each intermission.
-pub const STARTS: [usize; 5] = [0, 5, 10, 15, 20];
+pub const STARTS: [usize; 7] = [0, 5, 10, 15, 20, 25, 30];
+
+/// The worlds, by the place of their first cave: the moraine the ice left, the
+/// fens and the clan's old halls beneath them.
+pub const WORLDS: [(&str, usize); 2] = [("The Moraine", 0), ("The Fens", 25)];
+
+/// The world a cave of the campaign is in.
+pub fn world_of(i: usize) -> &'static str {
+    WORLDS.iter().rev().find(|w| w.1 <= i % FILES.len()).map_or("", |w| w.0)
+}
 
 /// "CAVE 7" or "INTERMISSION 2": caves and intermissions are counted apart.
 pub fn label(i: usize) -> String {

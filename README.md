@@ -7,9 +7,11 @@ thousand years later the ice is gone, the halls lie buried in the moraine, and
 you're the youngest of the clan, sent back to bring the treasure home. Dig
 through the rubble, gather the gems to open the old doors, and mind the
 boulders, because some of them blink: the stone trolls are thawing, and awake
-they stomp about hurling stones. Twenty caves and five intermissions, five
-difficulty levels, a faithful engine for the 1984 cave-digging classic's rules,
-and trolls of our own.
+they stomp about hurling stones. Below the moraine lie the Fens: bogs that
+swallow stones and give up gems, frost that seals every tunnel you leave, rune
+doors that want their keys, and old ice still flowing through the clan's halls.
+Twenty-eight caves and seven intermissions, five difficulty levels, a faithful
+engine for the 1984 cave-digging classic's rules, and trolls of our own.
 
 ## Play
 

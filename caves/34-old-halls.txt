@@ -1,0 +1,31 @@
+name: The Old Halls
+about: the heart of the clan's halls: every trick of the fens at once
+value: 10 15
+quota: 22 23 24 25 26
+time: 180 170 160 150 140
+seed: 182 14 117 15 199
+fill: boulder 24, diamond 3
+mire: 48
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:..wwwwwww.................wwwww....W
+W:::..wddrddw.................wdddw....W
+W.....wsssssw....wwwwwwwwwwwwwwsssw....W
+W.....w     w.... d d 2 d d  ww   w....W
+W.....w    1:.w   <<<<<<<<<<<ww   :....W
+W.....wwwwwww.w   w...........wwwww.v..W
+W.............w   :.................v..W
+W.....:::::...wwwww..r..............v..W
+W.....:::::........:::::...............W
+W..wwwww4wwwww.....:b  ::::........x...W
+W..wd:d:3:d:dw.....wwwww::::wwwwwwwwwwwW
+W..w:::::::::w..wwwwwwww5w::wd:d:d:d:dwW
+W..w:d:d:d:d:wv.wdd::dd::w::6:::::::::wW
+W..w:::::::::wv.w::::::::w::w:::::::::wW
+W..wwwwwwwwwwwv.w::dd::ddw::w:d:d:d:d:wW
+W...............w::::::::w..w:::::::::wW
+W...............wdd::dd::w..w:::::::::wW
+W...............wwwwwwwwww..w::::::::XwW
+W...........................wwwwwwwwwwwW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

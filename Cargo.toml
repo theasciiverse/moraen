@@ -17,3 +17,7 @@ gamepad = ["dep:gilrs"]
 
 [profile.release]
 debug = 1
+
+# the route bot plays every cave in the tests
+[profile.test]
+opt-level = 2

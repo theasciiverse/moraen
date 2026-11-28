@@ -1,0 +1,21 @@
+name: Meltwater
+about: intermission: the thaw brings the gems down the ice
+value: 20 30
+quota: 9 10 10 11 11
+time: 30 28 26 24 22
+seed: 171 67 174 78 146
+fill: diamond 8
+intermission: yes
+grid:
+WWWWWWWWWWWWWWWWWWWW
+W:::...............W
+W:P:...............W
+W:::...............W
+W...wwwwwwwwwwwwwwwW
+W... dddddddddddd wW
+W.   <<<<<<<<<<<<<wW
+W.   w.............W
+W.   :.............W
+Wwwwww..x......x...W
+W.................XW
+WWWWWWWWWWWWWWWWWWWW

@@ -1,0 +1,30 @@
+name: Rune Hall
+about: a key for every door, and the key to the next behind it
+value: 10 15
+quota: 14 15 15 16 16
+time: 150 140 130 120 110
+seed: 57 66 91 115 67
+fill: boulder 30, diamond 3
+grid:
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+W:::...................................W
+W:P:..............................:::..W
+W:::..............................:1:..W
+W.................................:::..W
+W......................................W
+W......................................W
+W...wwwwwwwwww.........................W
+W...wdd::dd::w::.......................W
+W...w::::::::w::..............:::::....W
+W...w::::::::4::..............:::::....W
+W...w:d:2::d:w::..:::::....wwwww6wwwwwwW
+W...w::::::::w::..:::::....w::::::::::wW
+W...wwwwwwwwww.wwwww5wwwww.w:d::d::d::wW
+W..............wd:::::::dw.w::::::::::wW
+W..............w:::::::::w.w::::::::::wW
+W..............w:::::::::w.w::::::::::wW
+W..............w:dd::3:ddw.w::d::d::::wW
+W..............w:::::::::w.w:::::::::XwW
+W..............wwwwwwwwwww.w::::::::::wW
+W..........................wwwwwwwwwwwwW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW

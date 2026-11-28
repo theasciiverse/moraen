@@ -43,7 +43,7 @@ pub const TICK_MS: [u32; 5] = [150, 130, 120, 110, 100];
 /// Intermissions run faster: a 60 ms base instead of 88.
 pub const TICK_MS_INTERMISSION: [u32; 5] = [120, 100, 90, 80, 70];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Dir {
     Up,
     Right,
@@ -94,7 +94,7 @@ impl Dir {
 }
 
 /// Which ways a frost wall (the 1980s expanding wall) grows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Grow {
     /// Left, or right when left is taken (GDash's rule: one side a tick).
     Across,
@@ -105,7 +105,7 @@ pub enum Grow {
 }
 
 /// What a cell holds. State lives in the element: falling or not, a fly's facing.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum El {
     Space,
     Dirt,

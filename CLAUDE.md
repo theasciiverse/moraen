@@ -275,13 +275,48 @@ butterflies at about a minute, Crevasse turns at about 75 s).
 `tools/design_world1.py` draws the caves (exact widths, helpers for rings, kettles,
 vaults); the text files are what the game loads and can be edited by hand.
 
+## The second world, the Fens (built 2026-11-28)
+
+Below the moraine the meltwater pooled into bogs, and under the bogs are the
+clan's old halls. Ten caves, drawn by `tools/design_world2.py`; mire and frost
+walls first, then the later games' picks (rune keys and doors, ice flow and its
+lever), alone, then paired, then mixed.
+
+| # | Cave | Teaches |
+|---|---|---|
+| 21 | Fen | mire alone: pools roofed in brick, the gems sink into a room you dig into |
+| 22 | Pingo | frost alone: galleries with a frost seed at one end; it follows each gem out |
+| 23 | Rune Hall | keys and doors: red key in the till, green in the red hall, blue in the green |
+| 24 | Ice Flow | the flows: the top run brings its gems to a pit, the lever turns the bottom one |
+| i6 | Sump | four pools draining fast |
+| 25 | Palsa | the pools again, with frost seams that freeze tunnels shut behind you |
+| 26 | Undercroft | keys riding the ice; the lever brings the far one home |
+| 27 | Flark | keys on the pools' floors, fireflies in the hollows round them |
+| 28 | The Old Halls | everything at once; a butterfly in its cage |
+| i7 | Meltwater | gems coming down the ice |
+
+Keys don't sink through mire (in GDash only stones and gems do), so a pool's key
+lies on its floor inside the door. Doors get plain dirt round them (`clear`), so
+the random fill never blocks one.
+
+**Proven by the route bot** (`src/bot.rs`, tests only): every cave from the second
+world on is won at every level on the real engine, and the winning input replays
+(`the_bot_wins_every_cave_from_the_second_world_on`). It walks to the nearest gems,
+keys or the open exit by the shortest dug path, pulls levers, turns the lodestone,
+pushes stones and waits, keeping a move only if the hero lives through it, and
+backs up when stuck (depth-first, eight rounds with the targets' order shaken a
+little more each round, 400,000 ticks in all). Its wins say a cave can be won, not
+that it plays well: a person still has to play and tune them. On the first world it
+wins the caves that need no deliberate trick (it never drops a stone on a fly).
+
 ## Plans (approved 2026-10-05)
 
 **Modes**
 
 - **Campaign**: our own caves in worlds, each world introducing its elements the
   uXo way (alone first, then paired, then mixed), with intermissions between worlds
-  and five difficulty levels per cave.
+  and five difficulty levels per cave. One list in play order (`cave::FILES`), the
+  worlds named in `cave::WORLDS`, a start after every intermission (`cave::STARTS`).
 - **Import** (built 2026-11-28, `src/import.rs`): plays cave files the player already
   has: BDCFF, GDash `.bd`, R'n'D level sets. Tens of thousands of caves on day one
   without shipping any of them. Read where they lie (state folder `caves/`, or paths
