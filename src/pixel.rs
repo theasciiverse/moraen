@@ -3,7 +3,7 @@
 //! hand-drawn art at 4, 6 and 8, and whole-number upscales of the 6 and 8 art above
 //! that (12, 16, 18, 24), so art pixels never come out uneven.
 //!
-//! All art is ours. The hero is a placeholder until its look is designed.
+//! All art is ours.
 
 use crate::engine::{Dir, El, MagicState, World};
 use ratatui::buffer::Buffer;
@@ -278,12 +278,67 @@ fn diamond_pal(glint: bool) -> impl Fn(char) -> Option<Rgb> {
     }
 }
 
-/// The hero, a placeholder: a hooded digger with a pick, facing left or right.
-fn hero(a: i32, step: bool) -> Vec<&'static str> {
-    match a {
-        8 => vec!["..hhh...", ".hhhhh..", ".hsese.p", "..sss..p", ".bbbbbbp", "..bbb...", "..b.b...", if step { ".f...f.." } else { "..f.f..." }],
-        6 => vec![".hhh..", "hsese.", ".sss.p", "bbbbbp", ".b.b..", if step { "f...f." } else { ".f.f.." }],
-        _ => vec![".hh.", ".se.", "bbbp", if step { "f..f" } else { ".ff." }],
+/// What the hero is doing, for his look.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pose {
+    Stand,
+    Step,
+    Blink,
+    /// Idle: the pick's head on the ground, leaning on the handle.
+    Lean,
+    /// Idle: eyes shut a moment, his helmet lamp glinting.
+    Lamp,
+    /// Idle: an arm up, wiping his brow.
+    Brow,
+}
+
+/// The hero's pose this tick. Standing still a while he gets bored in his own
+/// way (no foot-tapping): leans on his pick, wipes his brow, and his lamp glints.
+pub fn pose(world: &World) -> Pose {
+    let t = world.ticks;
+    if world.moved && t % 2 == 1 {
+        return Pose::Step;
+    }
+    if world.moved {
+        return Pose::Stand;
+    }
+    let blink = t % 41 == 0;
+    if world.idle < 24 {
+        return if blink { Pose::Blink } else { Pose::Stand };
+    }
+    match (world.idle - 24) % 80 {
+        0..20 => Pose::Lean,
+        20..30 => Pose::Lamp,
+        30..42 => Pose::Lean,
+        42..56 => Pose::Brow,
+        _ if blink => Pose::Blink,
+        _ => Pose::Stand,
+    }
+}
+
+/// The hero: a miner in a yellow helmet with a pick, facing left or right
+/// (drawn facing right, mirrored for left).
+fn hero(a: i32, pose: Pose) -> Vec<&'static str> {
+    use Pose::*;
+    match (a, pose) {
+        (8, Stand) => vec!["..hhh...", ".hhhhh..", ".hsese.p", "..sss..p", ".bbbbbbp", "..bbb...", "..b.b...", "..f.f..."],
+        (8, Step) => vec!["..hhh...", ".hhhhh..", ".hsese.p", "..sss..p", ".bbbbbbp", "..bbb...", "..b.b...", ".f...f.."],
+        (8, Blink) => vec!["..hhh...", ".hhhhh..", ".hssss.p", "..sss..p", ".bbbbbbp", "..bbb...", "..b.b...", "..f.f..."],
+        (8, Lean) => vec!["..hhh...", ".hhhhh..", ".hsese..", "..sss...", ".bbbbb.p", "..bbbbbp", "..b.b..p", "..f.f.pp"],
+        (8, Lamp) => vec!["..hhL...", ".hhhhh..", ".hscsc..", "..sss...", ".bbbbb.p", "..bbbbbp", "..b.b..p", "..f.f.pp"],
+        (8, Brow) => vec!["..hhh...", ".hhhhbb.", ".hsesb..", "..sss...", ".bbbb..p", "..bbb..p", "..b.b..p", "..f.f.pp"],
+        (6, Stand) => vec![".hhh..", "hsese.", ".sss.p", "bbbbbp", ".b.b..", ".f.f.."],
+        (6, Step) => vec![".hhh..", "hsese.", ".sss.p", "bbbbbp", ".b.b..", "f...f."],
+        (6, Blink) => vec![".hhh..", "hssss.", ".sss.p", "bbbbbp", ".b.b..", ".f.f.."],
+        (6, Lean) => vec![".hhh..", "hsese.", ".sss..", "bbbbbp", ".b.b.p", ".f.fpp"],
+        (6, Lamp) => vec![".hLh..", "hscsc.", ".sss..", "bbbbbp", ".b.b.p", ".f.fpp"],
+        (6, Brow) => vec![".hhhb.", "hsesb.", ".sss..", "bbb..p", ".b.b.p", ".f.fpp"],
+        (_, Stand) => vec![".hh.", ".se.", "bbbp", ".ff."],
+        (_, Step) => vec![".hh.", ".se.", "bbbp", "f..f"],
+        (_, Blink) => vec![".hh.", ".ss.", "bbbp", ".ff."],
+        (_, Lean) => vec![".hh.", ".se.", "bbb.", ".ffp"],
+        (_, Lamp) => vec![".hL.", ".sc.", "bbb.", ".ffp"],
+        (_, Brow) => vec![".hb.", ".sb.", "bb..", ".ffp"],
     }
 }
 
@@ -295,6 +350,8 @@ fn hero_pal(c: char) -> Option<Rgb> {
         'b' => [200, 120, 20],
         'f' => [110, 70, 30],
         'p' => [200, 200, 210],
+        'L' => [255, 255, 220],
+        'c' => [190, 150, 120],
         _ => return None,
     })
 }
@@ -482,8 +539,7 @@ pub fn draw(world: &World, zoom: Zoom, cam: (i32, i32), area: Rect, covered: Opt
                 El::Inbox => door(&mut cv, x0, y0, a, k, t % 2 == 0),
                 El::Hatching(n) => hatching(&mut cv, x0, y0, a, k, n),
                 El::Player => {
-                    let step = world.moved && t % 2 == 1;
-                    cv.sprite(x0, y0, k, &hero(a, step), world.facing == Dir::Left, hero_pal);
+                    cv.sprite(x0, y0, k, &hero(a, pose(world)), world.facing == Dir::Left, hero_pal);
                 }
                 El::OutboxOpen => door(&mut cv, x0, y0, a, k, t % 2 == 0),
                 El::Blast { stage, diamonds, rubble } => blast(&mut cv, x0, y0, a, k, tx, ty, stage, diamonds, rubble, t),
@@ -520,7 +576,10 @@ mod tests {
     #[test]
     fn every_art_set_is_square() {
         for a in [4, 6, 8] {
-            let mut sets: Vec<Vec<&str>> = vec![steel(a).to_vec(), brick(a).to_vec(), boulder(a).to_vec(), diamond(a).to_vec(), hero(a, false), hero(a, true)];
+            let mut sets: Vec<Vec<&str>> = vec![steel(a).to_vec(), brick(a).to_vec(), boulder(a).to_vec(), diamond(a).to_vec()];
+            for p in [Pose::Stand, Pose::Step, Pose::Blink, Pose::Lean, Pose::Lamp, Pose::Brow] {
+                sets.push(hero(a, p));
+            }
             for f in 0..4 {
                 sets.push(butterfly(a, f).to_vec());
             }
@@ -529,6 +588,25 @@ mod tests {
                 assert!(rows.iter().all(|r| r.chars().count() as i32 == a), "{rows:?}");
             }
         }
+    }
+
+    #[test]
+    fn standing_still_he_leans_on_his_pick_and_wipes_his_brow() {
+        let cave = crate::cave::parse("name: t\nvalue: 1 2\nquota: 1 1 1 1 1\ntime: 99 99 99 99 99\nseed: 1 2 3 4 5\ngrid:\nWWWWW\nWP:XW\nWWWWW\n").unwrap();
+        let mut w = World::new(&cave, 1, 1);
+        let mut seen = Vec::new();
+        for _ in 0..200 {
+            w.tick(crate::engine::Cmd::default());
+            if w.player.is_some() {
+                seen.push(pose(&w));
+            }
+        }
+        for p in [Pose::Stand, Pose::Lean, Pose::Lamp, Pose::Brow] {
+            assert!(seen.contains(&p), "{p:?} never seen");
+        }
+        // a step resets it
+        w.tick(crate::engine::Cmd { dir: Some(Dir::Left), snap: false });
+        assert_eq!(w.idle, 0);
     }
 
     #[test]

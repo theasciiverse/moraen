@@ -276,6 +276,8 @@ pub struct World {
     pub facing: Dir,
     /// The player walked this tick (for the walking animation).
     pub moved: bool,
+    /// Ticks the player has stood without a command (for the idle animation).
+    pub idle: u32,
     born: bool,
     /// Ticks since the player was last seen in the grid.
     pub unseen: u32,
@@ -351,6 +353,7 @@ impl World {
             player: None,
             facing: Dir::Right,
             moved: false,
+            idle: 0,
             born: false,
             unseen: 0,
             flash: 0,
@@ -548,6 +551,7 @@ impl World {
 
     fn player(&mut self, i: usize, cmd: Cmd) {
         self.player = Some(i);
+        self.idle = if cmd.dir.is_some() { 0 } else { self.idle.saturating_add(1) };
         let Some(d) = cmd.dir else { return };
         if d.horizontal() {
             self.facing = d;

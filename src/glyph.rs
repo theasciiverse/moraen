@@ -2,7 +2,6 @@
 //! classic 80x25 terminal with room for the HUD. ASCII plus the shade blocks
 //! (`░▒▓`, the same block range uXo's half-blocks come from).
 //!
-//! The hero's look is a placeholder until it is designed.
 
 use crate::engine::{Dir, El, MagicState, World};
 use ratatui::buffer::Buffer;
@@ -128,8 +127,17 @@ fn look(world: &World, i: usize) -> (&'static str, Style) {
             _ => ("OO", s(HERO).add_modifier(Modifier::BOLD)),
         },
         El::Player => {
-            let g = if world.facing == Dir::Left { "\\o" } else { "o/" };
-            (g, s(HERO).add_modifier(Modifier::BOLD))
+            use crate::pixel::Pose;
+            let left = world.facing == Dir::Left;
+            let g = match crate::pixel::pose(world) {
+                // leaning on the pick, its head on the ground
+                Pose::Lean | Pose::Lamp => if left { "|o" } else { "o|" },
+                // an arm up to the brow
+                Pose::Brow => if left { "\\ö" } else { "ö/" },
+                _ => if left { "\\o" } else { "o/" },
+            };
+            let st = if crate::pixel::pose(world) == Pose::Lamp { s(Color::Rgb(255, 230, 120)) } else { s(HERO) };
+            (g, st.add_modifier(Modifier::BOLD))
         }
         // a closed exit looks like steel
         El::Outbox => ("▓▓", s(STEEL)),
