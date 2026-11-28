@@ -1,7 +1,8 @@
 # Roadmap
 
-Moraen is at 0.4.0 (2026-10-28): the engine is complete and the first world
-is playable; the rest of the approved plan (2026-10-05) is still to build.
+Moraen is at 0.5.0 (2026-11-28): the engine is complete, the first world
+is playable, with sound, music and its title and results screens; the rest
+of the approved plan (2026-10-05) is still to build.
 1.0.0 is when everything below is in.
 
 ## 0.4.0: built
@@ -18,12 +19,15 @@ is playable; the rest of the approved plan (2026-10-05) is still to build.
   default (Windows Gaming Input) only reports to a program with a focused
   window of its own, which a terminal game never has
 
-## 0.5.0: look and feel
+## 0.5.0: look and feel (built 2026-11-28)
 
-- [ ] Sound and music, our own
-- [ ] A proper title screen and results screens
-- [ ] A pixel-font HUD
-- [ ] The hero's idle animation
+- [x] Sound and music, our own: every effect synthesised, the title tune
+  Under the Ice, and in a cave a drone, dripping water, the rune-stone's
+  ring, the amoeba's bubbling and the thaw's heartbeat
+- [x] A proper title screen and results screens, the best score kept
+- [x] A pixel-font HUD
+- [x] The hero's idle animation: he leans on his pick, wipes his brow, his
+  lamp glints
 
 ## 0.6.0: other people's caves
 

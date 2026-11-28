@@ -12,7 +12,9 @@ test, glyph and half-block graphics, keyboard and gamepad input, session logging
 and the first world: 20 caves and 5 intermissions of our own (the stone trolls since 2026-10-27), a start menu, cave
 cards, five difficulty levels. Proposals below approved by David on 2026-10-05. Own git repo,
 private at github.com/theasciiverse/moraen.
-Version 0.4.0 (2026-10-28). What comes next, release by release, is in `ROADMAP.md`.
+Version 0.5.0 (2026-11-28): synthesised sound and music, a title screen,
+results screens, a pixel-font HUD and the hero's idle animation. What comes
+next, release by release, is in `ROADMAP.md`.
 
 ```bash
 cargo run --release                       # play (--cave 1-20 skips the menu, --level 1-5)
@@ -25,8 +27,10 @@ python3 tools/design_world1.py            # redraw the first world's caves
 ```
 
 Code: `src/engine.rs` (the tick, all rules, tests), `src/cave.rs` (cave format),
-`src/glyph.rs` (glyph mode), `src/pixel.rs` (pixel mode), `src/input.rs`, `src/main.rs` (session: lives, score,
-levels, HUD).
+`src/glyph.rs` (glyph mode), `src/pixel.rs` (pixel mode, the hero's poses), `src/font.rs` (3x5
+pixel font), `src/audio.rs` and `src/music.rs` (all sound, synthesised), `src/save.rs` (state
+folder: best score), `src/input.rs`, `src/main.rs` (session: lives, score, levels, HUD, title
+and results screens).
 
 ## Name
 
@@ -314,7 +318,7 @@ zone. Graphics switch: `--glyphs` or `--pixels` on the command line (default: au
   it is 320x88 and scrolls vertically; a camera with a dead zone, as in uXo.
 - **Glyph mode** (built) is two cells per tile: 80x22 plus a HUD line above and a
   message line below, 80x24. A real way to play here, not only a fallback. The
-  hero is a placeholder (`o/`, `\o`) until its look is designed.
+  hero is `o/` (`\o` facing left), `o|` leaning on his pick, `ö/` wiping his brow.
 - No darkness or fog of war (David's rule from uXo).
 
 ## Input
@@ -352,7 +356,10 @@ pad becoming its own player comes with co-op.
 - [x] Folder renamed `rockford` to `moraen`
 - [x] David approves the proposals above (2026-10-05)
 - [x] Pushed to `theasciiverse/moraen` (private, 2026-10-05)
-- [x] Our hero: kept as drawn (David, 2026-10-27); an idle animation is still open
+- [x] Our hero: kept as drawn (David, 2026-10-27); idle animation built 2026-11-28
+      (leans on his pick, wipes his brow, lamp glints; no foot-tapping)
+- [ ] The logo: the title screen (2026-11-28) spells MORAEN in stone letters;
+      the "Morän" logo with two boulders for the dots is still David's call
 - [ ] Vet the 25 public-domain Boulder levels before using any
 - [ ] Promote CAVEZ of PHEAR to the catalog
 - [ ] BD1 engine conflicts, picked for now (see Engine decisions), David to

@@ -20,10 +20,21 @@ av install moraen
 av play moraen
 ```
 
+## Keys
+
+Arrows or WASD dig and walk, Shift with a direction (or Space) grabs without
+stepping, P pauses, Esc goes back to the menu. G switches between character
+and half-block graphics, + and - change the size, 0 goes back to automatic.
+M turns the sound off and on, N the music. A gamepad works too: stick or
+d-pad to move, any face button to grab.
+
+`--mute` and `--no-music` start without sound or music. The best score is
+kept in the state folder (`~/.local/state/moraen` on Linux).
+
 ## Credits
 
 A love letter to the 1984 cave-digging classic: a faithful engine for its
-rules, with our own caves, hero and creatures.
+rules, with our own caves, hero, creatures, sound and music.
 
 ## Licence
 
