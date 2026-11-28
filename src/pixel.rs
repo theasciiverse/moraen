@@ -297,19 +297,21 @@ pub enum Pose {
 
 /// The hero's pose this tick. Standing still a while he gets bored in his own
 /// way (no foot-tapping): leans on his pick, wipes his brow, and his lamp glints.
-pub fn pose(world: &World) -> Pose {
-    let t = world.ticks;
-    if world.moved && t % 2 == 1 {
+pub fn pose(world: &World, k: usize) -> Pose {
+    let Some(h) = world.heroes.get(k) else { return Pose::Stand };
+    // the second digger idles out of step with the first
+    let t = world.ticks + k as u64 * 17;
+    if h.moved && t % 2 == 1 {
         return Pose::Step;
     }
-    if world.moved {
+    if h.moved {
         return Pose::Stand;
     }
     let blink = t % 41 == 0;
-    if world.idle < 24 {
+    if h.idle < 24 {
         return if blink { Pose::Blink } else { Pose::Stand };
     }
-    match (world.idle - 24) % 80 {
+    match (h.idle - 24 + k as u32 * 37) % 80 {
         0..20 => Pose::Lean,
         20..30 => Pose::Lamp,
         30..42 => Pose::Lean,
@@ -356,6 +358,16 @@ fn hero_pal(c: char) -> Option<Rgb> {
         'L' => [255, 255, 220],
         'c' => [190, 150, 120],
         _ => return None,
+    })
+}
+
+/// The second digger: the same miner in a sea-green helmet and a blue coat.
+fn hero2_pal(c: char) -> Option<Rgb> {
+    Some(match c {
+        'h' => [60, 220, 190],
+        'b' => [50, 110, 220],
+        'f' => [40, 50, 110],
+        _ => return hero_pal(c),
     })
 }
 
@@ -722,8 +734,14 @@ pub fn draw(world: &World, zoom: Zoom, cam: (i32, i32), area: Rect, covered: Opt
                 El::Amoeba => amoeba(&mut cv, x0, y0, a, k, tx, ty, frame),
                 El::Inbox => door(&mut cv, x0, y0, a, k, t % 2 == 0),
                 El::Hatching(n) => hatching(&mut cv, x0, y0, a, k, n),
-                El::Player => {
-                    cv.sprite(x0, y0, k, &hero(a, pose(world)), world.facing == Dir::Left, hero_pal);
+                El::Player(n) => {
+                    let n = n as usize;
+                    let left = world.heroes.get(n).is_some_and(|h| h.facing == Dir::Left);
+                    if n == 0 {
+                        cv.sprite(x0, y0, k, &hero(a, pose(world, n)), left, hero_pal);
+                    } else {
+                        cv.sprite(x0, y0, k, &hero(a, pose(world, n)), left, hero2_pal);
+                    }
                 }
                 El::OutboxOpen => door(&mut cv, x0, y0, a, k, t % 2 == 0),
                 El::Blast { stage, diamonds, rubble } => blast(&mut cv, x0, y0, a, k, tx, ty, stage, diamonds, rubble, t),
@@ -790,8 +808,8 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..200 {
             w.tick(crate::engine::Cmd::default());
-            if w.player.is_some() {
-                seen.push(pose(&w));
+            if w.player().is_some() {
+                seen.push(pose(&w, 0));
             }
         }
         for p in [Pose::Stand, Pose::Lean, Pose::Lamp, Pose::Brow] {
@@ -799,7 +817,7 @@ mod tests {
         }
         // a step resets it
         w.tick(crate::engine::Cmd { dir: Some(Dir::Left), snap: false });
-        assert_eq!(w.idle, 0);
+        assert_eq!(w.heroes[0].idle, 0);
     }
 
     #[test]

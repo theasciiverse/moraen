@@ -33,6 +33,15 @@ and half-block graphics, + and - change the size, 0 goes back to automatic.
 M turns the sound off and on, N the music. A gamepad works too: stick or
 d-pad to move, any face button to grab.
 
+## Two diggers
+
+Set DIGGERS to TWO on the title screen and a second digger, in a sea-green
+helmet, hatches beside the first. You share the gems, the quota, the keys and
+the clock. The first digs with WASD (Shift or Space to grab), the second with
+the arrows (Shift or Enter to grab). A gamepad takes the second digger; with
+two pads, one each. The exit stays open until you are both out; if one of you
+is lost the other can still bring the gems home, and it costs a man.
+
 `--mute` and `--no-music` start without sound or music. The best score is
 kept in the state folder (`~/.local/state/moraen` on Linux).
 

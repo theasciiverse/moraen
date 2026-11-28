@@ -1,6 +1,11 @@
 //! Controls, after uXo's: keyboard (WASD or arrows, Space or Enter to snap) and every
-//! gamepad (stick or d-pad to move, any face button to snap). One digger for now, so
-//! every control drives it; co-op seats come later.
+//! gamepad (stick or d-pad to move, any face button to snap). With one digger every
+//! control drives it.
+//!
+//! Two diggers (co-op) share the keyboard: the first digs with WASD (Shift, or Space,
+//! to snap), the second with the arrows (Shift, or Enter, to snap). Gamepads take
+//! seats too: one pad drives the second digger, beside the keyboard's first; with two
+//! or more, the first pad to speak is the first digger and the next the second.
 //!
 //! The cave reads input once per tick, as the original did, but a press is latched
 //! until the next tick reads it, so a tap shorter than a tick still moves one cell.
@@ -52,17 +57,44 @@ impl Key {
     }
 }
 
-pub struct Input {
-    exact: bool,
-    /// Up, down, left, right.
+/// One gamepad's state.
+#[derive(Clone, Copy, Default, Debug)]
+struct Pad {
+    /// gilrs' id for it, as a number.
+    id: usize,
+    dirs: [bool; 4],
+    latched: [bool; 4],
+    snap: bool,
+    snap_latched: bool,
+    stick: (f32, f32),
+}
+
+/// One digger's keys: up, down, left, right, and its snap.
+#[derive(Clone, Copy, Default, Debug)]
+struct Seat {
     keys: [Key; 4],
     snap_down: bool,
     snap_armed: Option<Instant>,
-    pad_dirs: [bool; 4],
-    pad_latched: [bool; 4],
-    pad_snap: bool,
-    pad_snap_latched: bool,
-    stick: (f32, f32),
+}
+
+/// Which seat (digger) a pad drives: with one digger, the only one; with two,
+/// a lone pad takes the second (the keyboard has the first), and two or more
+/// share out in the order they first spoke.
+pub fn pad_seat(order: usize, pads: usize, coop: bool) -> usize {
+    match (coop, pads) {
+        (false, _) => 0,
+        (true, 1) => 1,
+        (true, _) => order % 2,
+    }
+}
+
+pub struct Input {
+    exact: bool,
+    /// Two diggers: WASD and the arrows drive one each, and pads take seats.
+    pub coop: bool,
+    /// WASD and Space; the arrows and Enter.
+    seats: [Seat; 2],
+    pads: Vec<Pad>,
     /// The stick pushed out of its dead zone, for menus.
     stick_latched: Option<usize>,
     /// Space or Enter (or a pad's face button) pressed since a menu last looked.
@@ -86,12 +118,17 @@ pub struct Input {
     gilrs: Option<gilrs::Gilrs>,
 }
 
-fn key_dir(code: KeyCode) -> Option<usize> {
+/// A movement key: its seat (0 WASD, 1 the arrows) and direction.
+fn key_dir(code: KeyCode) -> Option<(usize, usize)> {
     match code {
-        KeyCode::Char('w' | 'W') | KeyCode::Up => Some(0),
-        KeyCode::Char('s' | 'S') | KeyCode::Down => Some(1),
-        KeyCode::Char('a' | 'A') | KeyCode::Left => Some(2),
-        KeyCode::Char('d' | 'D') | KeyCode::Right => Some(3),
+        KeyCode::Char('w' | 'W') => Some((0, 0)),
+        KeyCode::Char('s' | 'S') => Some((0, 1)),
+        KeyCode::Char('a' | 'A') => Some((0, 2)),
+        KeyCode::Char('d' | 'D') => Some((0, 3)),
+        KeyCode::Up => Some((1, 0)),
+        KeyCode::Down => Some((1, 1)),
+        KeyCode::Left => Some((1, 2)),
+        KeyCode::Right => Some((1, 3)),
         _ => None,
     }
 }
@@ -117,14 +154,9 @@ impl Input {
         };
         Input {
             exact,
-            keys: Default::default(),
-            snap_down: false,
-            snap_armed: None,
-            pad_dirs: [false; 4],
-            pad_latched: [false; 4],
-            pad_snap: false,
-            pad_snap_latched: false,
-            stick: (0.0, 0.0),
+            coop: false,
+            seats: Default::default(),
+            pads: Vec::new(),
             stick_latched: None,
             confirm: false,
             pressed: false,
@@ -150,10 +182,12 @@ impl Input {
             self.quit = true;
             return;
         }
-        if let Some(d) = key_dir(k.code) {
+        if let Some((seat, d)) = key_dir(k.code) {
             let shift = k.modifiers.contains(KeyModifiers::SHIFT) || matches!(k.code, KeyCode::Char(c) if c.is_ascii_uppercase());
-            let key = &mut self.keys[d];
-            if self.exact {
+            let exact = self.exact;
+            let keys = &mut self.seats[seat].keys;
+            let key = &mut keys[d];
+            if exact {
                 if press {
                     key.latched = true;
                 }
@@ -168,7 +202,7 @@ impl Input {
                     key.latched = true;
                 }
                 // a press the other way ends this one at once
-                self.keys[d ^ 1] = Key::default();
+                keys[d ^ 1] = Key::default();
             }
             if press {
                 self.pressed = true;
@@ -177,11 +211,12 @@ impl Input {
         }
         match k.code {
             KeyCode::Char(' ') | KeyCode::Enter => {
+                let seat = &mut self.seats[usize::from(k.code == KeyCode::Enter)];
                 if self.exact {
-                    self.snap_down = down;
+                    seat.snap_down = down;
                 }
                 if press {
-                    self.snap_armed = Some(now);
+                    seat.snap_armed = Some(now);
                     self.pressed = true;
                     self.confirm = true;
                 }
@@ -199,81 +234,123 @@ impl Input {
         }
     }
 
+    /// The pad with this id, added at the end the first time it speaks.
+    fn pad(&mut self, id: usize) -> &mut Pad {
+        let at = match self.pads.iter().position(|p| p.id == id) {
+            Some(i) => i,
+            None => {
+                self.pads.push(Pad { id, ..Pad::default() });
+                info!("pad {id} takes place {}", self.pads.len());
+                self.pads.len() - 1
+            }
+        };
+        &mut self.pads[at]
+    }
+
+    /// A pad button, by its d-pad direction (0 to 3) or as a face button (`None`).
+    /// Split out of `poll_pads` so the seats can be tried without a pad.
+    fn pad_button(&mut self, id: usize, dir: Option<usize>, down: bool) {
+        let p = self.pad(id);
+        match dir {
+            Some(d) => {
+                p.dirs[d] = down;
+                p.latched[d] |= down;
+            }
+            None => {
+                p.snap = down;
+                p.snap_latched |= down;
+            }
+        }
+        if down {
+            self.pressed = true;
+            if dir.is_none() {
+                self.confirm = true;
+            }
+        }
+    }
+
+    /// A pad's left stick moved (screen up is negative).
+    fn pad_stick(&mut self, id: usize, s: (f32, f32)) {
+        let p = self.pad(id);
+        let was = p.stick.0.hypot(p.stick.1) >= STICK_DEADZONE;
+        p.stick = s;
+        let is = s.0.hypot(s.1) >= STICK_DEADZONE;
+        if is != was {
+            debug!("pad {id} stick {:.2},{:.2}", s.0, s.1);
+        }
+        if is && !was {
+            self.pressed = true;
+            self.stick_latched = Some(if s.0.abs() >= s.1.abs() {
+                if s.0 < 0.0 { 2 } else { 3 }
+            } else if s.1 < 0.0 {
+                0
+            } else {
+                1
+            });
+        }
+    }
+
     /// Drain gamepad events (call once per frame).
     pub fn poll_pads(&mut self) {
         #[cfg(feature = "gamepad")]
         {
             use gilrs::{Axis, Button, EventType};
-            let Some(g) = &mut self.gilrs else { return };
-            while let Some(ev) = g.next_event() {
-                let pad = g.gamepad(ev.id);
-                if !usable_pad(&pad) {
-                    continue;
+            let mut events = Vec::new();
+            {
+                let Some(g) = &mut self.gilrs else { return };
+                while let Some(ev) = g.next_event() {
+                    let pad = g.gamepad(ev.id);
+                    if !usable_pad(&pad) {
+                        continue;
+                    }
+                    let id: usize = ev.id.into();
+                    let stick = |pad: &gilrs::Gamepad| {
+                        let axis = |a: Axis| pad.axis_data(a).map_or(0.0, |d| d.value());
+                        // stick up is positive; screen up is negative
+                        (axis(Axis::LeftStickX), -axis(Axis::LeftStickY))
+                    };
+                    events.push((id, pad.name().to_string(), ev.event, stick(&pad)));
                 }
-                match ev.event {
-                    EventType::Connected => info!("pad connected: {}", pad.name()),
+            }
+            for (id, name, event, stick) in events {
+                let dpad = |b: Button| match b {
+                    Button::DPadUp => Some(Some(0)),
+                    Button::DPadDown => Some(Some(1)),
+                    Button::DPadLeft => Some(Some(2)),
+                    Button::DPadRight => Some(Some(3)),
+                    Button::South | Button::East | Button::West | Button::North => Some(None),
+                    _ => None,
+                };
+                match event {
+                    EventType::Connected => info!("pad {id} connected: {name}"),
                     EventType::Disconnected => {
-                        info!("pad disconnected: {}", pad.name());
-                        self.pad_dirs = [false; 4];
-                        self.stick = (0.0, 0.0);
-                        self.pad_snap = false;
+                        info!("pad {id} disconnected: {name}");
+                        self.pads.retain(|p| p.id != id);
                     }
                     EventType::ButtonPressed(b, _) => {
-                        debug!("pad press {b:?}");
-                        self.pressed = true;
+                        debug!("pad {id} press {b:?}");
                         match b {
-                            Button::DPadUp | Button::DPadDown | Button::DPadLeft | Button::DPadRight => {
-                                let d = match b {
-                                    Button::DPadUp => 0,
-                                    Button::DPadDown => 1,
-                                    Button::DPadLeft => 2,
-                                    _ => 3,
-                                };
-                                self.pad_dirs[d] = true;
-                                self.pad_latched[d] = true;
+                            Button::Start => {
+                                self.pressed = true;
+                                self.pause = true;
                             }
-                            Button::South | Button::East | Button::West | Button::North => {
-                                self.pad_snap = true;
-                                self.pad_snap_latched = true;
-                                self.confirm = true;
+                            Button::Select => {
+                                self.pressed = true;
+                                self.back = true;
                             }
-                            Button::Start => self.pause = true,
-                            Button::Select => self.back = true,
-                            _ => {}
+                            _ => match dpad(b) {
+                                Some(d) => self.pad_button(id, d, true),
+                                None => self.pressed = true,
+                            },
                         }
                     }
                     EventType::ButtonReleased(b, _) => {
-                        debug!("pad release {b:?}");
-                        match b {
-                            Button::DPadUp => self.pad_dirs[0] = false,
-                            Button::DPadDown => self.pad_dirs[1] = false,
-                            Button::DPadLeft => self.pad_dirs[2] = false,
-                            Button::DPadRight => self.pad_dirs[3] = false,
-                            Button::South | Button::East | Button::West | Button::North => self.pad_snap = false,
-                            _ => {}
+                        debug!("pad {id} release {b:?}");
+                        if let Some(d) = dpad(b) {
+                            self.pad_button(id, d, false);
                         }
                     }
-                    EventType::AxisChanged(Axis::LeftStickX | Axis::LeftStickY, ..) => {
-                        let axis = |a: Axis| pad.axis_data(a).map_or(0.0, |d| d.value());
-                        // stick up is positive; screen up is negative
-                        let s = (axis(Axis::LeftStickX), -axis(Axis::LeftStickY));
-                        let was = self.stick.0.hypot(self.stick.1) >= STICK_DEADZONE;
-                        self.stick = s;
-                        let is = s.0.hypot(s.1) >= STICK_DEADZONE;
-                        if is != was {
-                            debug!("pad stick {:.2},{:.2}", s.0, s.1);
-                        }
-                        if is && !was {
-                            self.pressed = true;
-                            self.stick_latched = Some(if s.0.abs() >= s.1.abs() {
-                                if s.0 < 0.0 { 2 } else { 3 }
-                            } else if s.1 < 0.0 {
-                                0
-                            } else {
-                                1
-                            });
-                        }
-                    }
+                    EventType::AxisChanged(Axis::LeftStickX | Axis::LeftStickY, ..) => self.pad_stick(id, stick),
                     _ => {}
                 }
             }
@@ -285,57 +362,164 @@ impl Input {
     pub fn take_menu(&mut self) -> (Option<Dir>, bool) {
         let mut dir = None;
         for d in 0..4 {
-            if self.keys[d].latched || self.pad_latched[d] || self.stick_latched == Some(d) {
+            for seat in &mut self.seats {
+                if seat.keys[d].latched {
+                    dir = Some(DIRS[d]);
+                }
+                seat.keys[d].latched = false;
+            }
+            for p in &mut self.pads {
+                if p.latched[d] {
+                    dir = Some(DIRS[d]);
+                }
+                p.latched[d] = false;
+            }
+            if self.stick_latched == Some(d) {
                 dir = Some(DIRS[d]);
             }
-            self.keys[d].latched = false;
-            self.pad_latched[d] = false;
         }
         self.stick_latched = None;
-        self.pad_snap_latched = false;
-        self.snap_armed = None;
+        for p in &mut self.pads {
+            p.snap_latched = false;
+        }
+        for seat in &mut self.seats {
+            seat.snap_armed = None;
+        }
         (dir, std::mem::take(&mut self.confirm))
     }
 
-    /// Read the controls for one tick of the cave, and clear the latches.
+    /// Read the controls for one tick of the cave (the first digger's), and clear
+    /// the latches.
+    #[cfg(test)]
     pub fn take_cmd(&mut self, now: Instant) -> Cmd {
-        let mut held = [false; 4];
-        let mut shift = false;
-        for d in 0..4 {
-            let k = &mut self.keys[d];
-            if k.held(self.exact, now) || k.latched {
-                held[d] = true;
-                shift |= k.shift;
+        self.take_cmds(now)[0]
+    }
+
+    /// Read both diggers' controls for one tick, and clear the latches. With one
+    /// digger every control is its, and the second command is empty.
+    pub fn take_cmds(&mut self, now: Instant) -> [Cmd; 2] {
+        let coop = self.coop;
+        let seat_of = |s: usize| if coop { s } else { 0 };
+        let mut held = [[false; 4]; 2];
+        let mut shift = [false; 2];
+        let mut snap = [false; 2];
+        for s in 0..2 {
+            let to = seat_of(s);
+            let exact = self.exact;
+            let seat = &mut self.seats[s];
+            for d in 0..4 {
+                let k = &mut seat.keys[d];
+                if k.held(exact, now) || k.latched {
+                    held[to][d] = true;
+                    shift[to] |= k.shift;
+                }
+                k.latched = false;
             }
-            k.latched = false;
-            if self.pad_dirs[d] || self.pad_latched[d] {
-                held[d] = true;
-            }
-            self.pad_latched[d] = false;
+            let armed = seat.snap_armed.is_some_and(|t| now.duration_since(t) <= SNAP_ARMED);
+            snap[to] |= seat.snap_down || (!exact && armed);
         }
-        let (x, y) = self.stick;
-        if x.hypot(y) >= STICK_DEADZONE {
-            // the stick's diagonals hand the move to whichever axis leans further
-            if x.abs() >= y.abs() {
-                held[if x < 0.0 { 2 } else { 3 }] = true;
+        let n = self.pads.len();
+        for (order, p) in self.pads.iter_mut().enumerate() {
+            let to = pad_seat(order, n, coop);
+            for d in 0..4 {
+                if p.dirs[d] || p.latched[d] {
+                    held[to][d] = true;
+                }
+                p.latched[d] = false;
+            }
+            let (x, y) = p.stick;
+            if x.hypot(y) >= STICK_DEADZONE {
+                // the stick's diagonals hand the move to whichever axis leans further
+                if x.abs() >= y.abs() {
+                    held[to][if x < 0.0 { 2 } else { 3 }] = true;
+                } else {
+                    held[to][if y < 0.0 { 0 } else { 1 }] = true;
+                }
+            }
+            snap[to] |= p.snap || p.snap_latched;
+            p.snap_latched = false;
+        }
+        let mut cmds = [Cmd::default(); 2];
+        for (to, cmd) in cmds.iter_mut().enumerate() {
+            let h = held[to];
+            // the 1984 joystick rule: on a diagonal the horizontal wins
+            let dir = if h[2] != h[3] {
+                Some(if h[2] { DIRS[2] } else { DIRS[3] })
+            } else if h[0] != h[1] {
+                Some(if h[0] { DIRS[0] } else { DIRS[1] })
             } else {
-                held[if y < 0.0 { 0 } else { 1 }] = true;
+                None
+            };
+            *cmd = Cmd { dir, snap: shift[to] || snap[to] };
+        }
+        // an armed snap is spent by the move it was for
+        if !self.exact {
+            for s in 0..2 {
+                if cmds[seat_of(s)].dir.is_some() {
+                    self.seats[s].snap_armed = None;
+                }
             }
         }
-        // the 1984 joystick rule: on a diagonal the horizontal wins
-        let dir = if held[2] != held[3] {
-            Some(if held[2] { DIRS[2] } else { DIRS[3] })
-        } else if held[0] != held[1] {
-            Some(if held[0] { DIRS[0] } else { DIRS[1] })
-        } else {
-            None
-        };
-        let armed = self.snap_armed.is_some_and(|t| now.duration_since(t) <= SNAP_ARMED);
-        let snap = shift || self.snap_down || self.pad_snap || self.pad_snap_latched || (!self.exact && armed);
-        self.pad_snap_latched = false;
-        if dir.is_some() && !self.exact {
-            self.snap_armed = None;
-        }
-        Cmd { dir, snap }
+        cmds
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::event::KeyEventState;
+
+    fn key(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
+        KeyEvent { code, modifiers: mods, kind: KeyEventKind::Press, state: KeyEventState::NONE }
+    }
+
+    #[test]
+    fn one_digger_takes_every_control() {
+        let mut i = Input::new(false);
+        let now = Instant::now();
+        i.on_key(key(KeyCode::Left, KeyModifiers::NONE), now);
+        assert_eq!(i.take_cmds(now), [Cmd { dir: Some(Dir::Left), snap: false }, Cmd::default()]);
+        i.on_key(key(KeyCode::Char('d'), KeyModifiers::NONE), now + Duration::from_millis(300));
+        assert_eq!(i.take_cmd(now + Duration::from_millis(300)).dir, Some(Dir::Right));
+        // a lone pad drives it too
+        i.pad_button(7, Some(1), true);
+        assert_eq!(i.take_cmds(now + Duration::from_millis(600))[0].dir, Some(Dir::Down));
+    }
+
+    #[test]
+    fn two_diggers_share_the_keyboard() {
+        let mut i = Input::new(false);
+        i.coop = true;
+        let now = Instant::now();
+        i.on_key(key(KeyCode::Char('A'), KeyModifiers::SHIFT), now);
+        i.on_key(key(KeyCode::Down, KeyModifiers::NONE), now);
+        let [a, b] = i.take_cmds(now);
+        assert_eq!(a, Cmd { dir: Some(Dir::Left), snap: true }, "WASD, Shift snaps");
+        assert_eq!(b, Cmd { dir: Some(Dir::Down), snap: false }, "the arrows");
+        // Enter arms the second digger's snap, Space the first's
+        let later = now + Duration::from_millis(300);
+        i.on_key(key(KeyCode::Enter, KeyModifiers::NONE), later);
+        i.on_key(key(KeyCode::Right, KeyModifiers::NONE), later);
+        i.on_key(key(KeyCode::Char('w'), KeyModifiers::NONE), later);
+        let [a, b] = i.take_cmds(later);
+        assert_eq!(a, Cmd { dir: Some(Dir::Up), snap: false });
+        assert_eq!(b, Cmd { dir: Some(Dir::Right), snap: true });
+    }
+
+    #[test]
+    fn pads_take_seats() {
+        assert_eq!((pad_seat(0, 1, false), pad_seat(0, 1, true)), (0, 1), "a lone pad: the second digger beside the keyboard");
+        assert_eq!((pad_seat(0, 2, true), pad_seat(1, 2, true)), (0, 1));
+        let mut i = Input::new(false);
+        i.coop = true;
+        let now = Instant::now();
+        i.pad_button(3, Some(2), true);
+        assert_eq!(i.take_cmds(now)[1].dir, Some(Dir::Left), "one pad drives the second");
+        i.pad_button(3, Some(2), false);
+        i.pad_stick(9, (0.0, 0.9));
+        i.pad_button(3, None, true);
+        let [a, b] = i.take_cmds(now);
+        assert_eq!(a, Cmd { dir: None, snap: true }, "two pads: the first to speak is the first digger");
+        assert_eq!(b, Cmd { dir: Some(Dir::Down), snap: false });
     }
 }

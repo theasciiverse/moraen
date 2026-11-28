@@ -18,6 +18,8 @@ const TROLL_EYE: Color = Color::Rgb(255, 176, 40);
 const TROLL_BG: Color = Color::Rgb(70, 76, 60);
 const DIAMOND: Color = Color::Rgb(90, 230, 255);
 const HERO: Color = Color::Rgb(255, 214, 64);
+/// The second digger, in a game for two.
+const HERO2: Color = Color::Rgb(80, 220, 255);
 const FIREFLY: Color = Color::Rgb(255, 120, 30);
 const BUTTERFLY: Color = Color::Rgb(220, 100, 255);
 const AMOEBA: Color = Color::Rgb(90, 220, 90);
@@ -39,7 +41,7 @@ pub struct Camera {
 impl Camera {
     /// Keep the player inside a dead zone in the middle of the view.
     pub fn follow(&mut self, world: &World, view_w: usize, view_h: usize) {
-        let Some(p) = world.player else { return };
+        let Some(p) = world.focus() else { return };
         let (px, py) = (p % world.w, p / world.w);
         let axis = |cam: &mut usize, pos: usize, view: usize, size: usize| {
             if view >= size {
@@ -174,17 +176,25 @@ pub fn look(world: &World, i: usize) -> (&'static str, Style) {
             2 => ("oo", s(HERO)),
             _ => ("OO", s(HERO).add_modifier(Modifier::BOLD)),
         },
-        El::Player => {
+        El::Player(n) => {
             use crate::pixel::Pose;
-            let left = world.facing == Dir::Left;
-            let g = match crate::pixel::pose(world) {
+            let n = n as usize;
+            let left = world.heroes.get(n).is_some_and(|h| h.facing == Dir::Left);
+            let pose = crate::pixel::pose(world, n);
+            let g = match pose {
                 // leaning on the pick, its head on the ground
                 Pose::Lean | Pose::Lamp => if left { "|o" } else { "o|" },
                 // an arm up to the brow
                 Pose::Brow => if left { "\\ö" } else { "ö/" },
                 _ => if left { "\\o" } else { "o/" },
             };
-            let st = if crate::pixel::pose(world) == Pose::Lamp { s(Color::Rgb(255, 230, 120)) } else { s(HERO) };
+            let st = if pose == Pose::Lamp {
+                s(Color::Rgb(255, 230, 120))
+            } else if n == 1 {
+                s(HERO2)
+            } else {
+                s(HERO)
+            };
             (g, st.add_modifier(Modifier::BOLD))
         }
         // a closed exit looks like steel

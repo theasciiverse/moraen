@@ -1127,7 +1127,7 @@ WWWWWWWWWW
         for _ in 0..40 {
             w.tick(crate::engine::Cmd::default());
         }
-        assert!(w.player.is_some(), "the hero hatched");
+        assert!(w.player().is_some(), "the hero hatched");
     }
 
     #[test]

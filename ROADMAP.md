@@ -54,7 +54,9 @@ editor. Two players and the play-through remain.
 
 ## 0.8.0: two players
 
-- [ ] Co-op: two diggers in one cave, a shared quota
+- [x] Co-op: two diggers in one cave, a shared quota (2026-11-28): WASD and the
+  arrows on one keyboard, or a pad each; the exit waits for both, a digger lost
+  on the way costs a man
 - [ ] Race over iroh: same cave and seed side by side, first out wins
 
 ## 1.0.0

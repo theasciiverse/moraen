@@ -162,6 +162,9 @@ W::::::::::::::::d:::::W
 WWWWWWWWWWWWWWWWWWWWWWWW
 ";
 
+/// The start menu's rows after the worlds' starts.
+const MENU_MORE: [&str; 3] = ["OTHER CAVES", "MAKE A CAVE", "DIGGERS"];
+
 /// Frames a cave's name card stays up (a press skips it).
 const CARD_FRAMES: u32 = 110;
 
@@ -209,6 +212,9 @@ struct Session {
     editor: Option<Box<editor::Editor>>,
     /// The editor waiting while its cave is test-played.
     testing: Option<Box<editor::Editor>>,
+    /// Two diggers in each cave (co-op), and the menu's choice of it.
+    coop: bool,
+    menu_coop: bool,
 }
 
 impl Session {
@@ -265,6 +271,8 @@ impl Session {
             browser: None,
             editor: None,
             testing: None,
+            coop: false,
+            menu_coop: false,
         };
         s.start(seed);
         s.state = State::Card(CARD_FRAMES);
@@ -290,9 +298,17 @@ impl Session {
         }
     }
 
+    /// Two diggers from the next start of a cave on (call before playing).
+    fn set_coop(&mut self, coop: bool) {
+        self.coop = coop;
+        self.menu_coop = coop;
+        self.world.set_heroes(if coop { 2 } else { 1 });
+    }
+
     /// (Re)start the cave at the current level.
     fn start(&mut self, seed: u64) {
         self.world = World::new(&self.cave, self.level, seed);
+        self.world.set_heroes(if self.coop { 2 } else { 1 });
         self.world.score = self.score;
         self.curtain = vec![true; self.world.cells.len()];
         self.curtain_round = 0;
@@ -319,8 +335,12 @@ impl Session {
     }
 
     fn tick(&mut self, cmd: Cmd) {
+        self.tick_all([cmd, Cmd::default()]);
+    }
+
+    fn tick_all(&mut self, cmds: [Cmd; 2]) {
         let before = self.world.phase;
-        self.world.tick(cmd);
+        self.world.tick_all(&cmds);
         let extra = self.world.diamonds > self.world.quota;
         self.sounds.extend(self.world.events.iter().filter_map(|&e| audio::sfx_for(e, extra)));
         for &e in &self.world.events {
@@ -330,6 +350,11 @@ impl Session {
                 }
                 _ => info!("event {e:?} at tick {}", self.world.ticks),
             }
+            match e {
+                Event::HeroOut => self.toast = Some(("ONE DIGGER OUT, ONE TO GO".into(), 150)),
+                Event::HeroLost => self.toast = Some(("A DIGGER IS LOST: DIG ON".into(), 150)),
+                _ => {}
+            }
         }
         if self.world.phase != before {
             info!("phase {:?} -> {:?}", before, self.world.phase);
@@ -337,6 +362,12 @@ impl Session {
         self.score_changed();
         if self.world.phase == Phase::Won {
             self.state = State::Bonus;
+            // in a game for two, a digger lost on the way costs a man
+            let lost = self.world.lost();
+            if lost > 0 {
+                self.lives = self.lives.saturating_sub(lost);
+                info!("{lost} digger(s) lost on the way: {} men", self.lives);
+            }
             info!("cave complete with {} s left", self.world.time_left);
         }
     }
@@ -367,6 +398,9 @@ impl Session {
         }
         info!("cave {} done: score {}", self.index + 1, self.score);
         self.cleared += 1;
+        if self.lives == 0 {
+            return self.game_over();
+        }
         self.state = State::Cleared(CLEARED_FRAMES);
     }
 
@@ -379,18 +413,23 @@ impl Session {
         }
         self.lives = self.lives.saturating_sub(1);
         if self.lives == 0 {
-            self.state = State::GameOver;
-            self.sounds.push(Sfx::GameOver);
-            self.new_best = save::offer_best(self.score);
-            self.best = self.best.max(self.score);
-            info!("game over, score {}", self.score);
+            self.game_over();
         } else {
             info!("retry, {} lives left", self.lives);
             self.start(seed());
         }
     }
 
+    fn game_over(&mut self) {
+        self.state = State::GameOver;
+        self.sounds.push(Sfx::GameOver);
+        self.new_best = save::offer_best(self.score);
+        self.best = self.best.max(self.score);
+        info!("game over, score {}", self.score);
+    }
+
     fn frame(&mut self, dt: Duration, input: &mut Input) {
+        input.coop = self.coop;
         if let Some((_, n)) = &mut self.toast {
             *n = n.saturating_sub(1);
             if *n == 0 {
@@ -461,11 +500,11 @@ impl Session {
         self.acc_ms = self.acc_ms.min(tick * 2.0);
         while self.acc_ms >= tick && self.state == State::Playing {
             self.acc_ms -= tick;
-            let cmd = input.take_cmd(Instant::now());
-            if cmd.dir.is_some() {
-                debug!("tick {} cmd {:?}", self.world.ticks, cmd);
+            let cmds = input.take_cmds(Instant::now());
+            if cmds.iter().any(|c| c.dir.is_some()) {
+                debug!("tick {} cmds {:?}", self.world.ticks, cmds);
             }
-            self.tick(cmd);
+            self.tick_all(cmds);
         }
     }
 
@@ -489,9 +528,10 @@ impl Session {
             }
             browse::Pick::Play(set, i, level) => {
                 info!("new game in {:?} at cave {} ({:?}) level {level}", set.name, i + 1, set.caves[i].name);
-                let (gfx, zoom, start, menu_level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
+                let (gfx, zoom, start, menu_level, coop) = (self.gfx, self.zoom, self.menu_start, self.menu_level, self.menu_coop);
                 *self = Session::new_in(Some(set), i, level, seed());
                 (self.gfx, self.zoom, self.menu_start, self.menu_level) = (gfx, zoom, start, menu_level);
+                self.set_coop(coop);
                 self.sounds.push(Sfx::MenuGo);
             }
         }
@@ -569,9 +609,9 @@ impl Session {
             self.paused = false;
             return;
         }
-        let (gfx, zoom, start, level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
+        let (gfx, zoom, start, level, coop) = (self.gfx, self.zoom, self.menu_start, self.menu_level, self.menu_coop);
         *self = Session::menu(level);
-        (self.gfx, self.zoom, self.menu_start) = (gfx, zoom, start);
+        (self.gfx, self.zoom, self.menu_start, self.menu_coop) = (gfx, zoom, start, coop);
         info!("start menu");
     }
 
@@ -580,8 +620,8 @@ impl Session {
         if dir.is_some() {
             self.sounds.push(Sfx::MenuMove);
         }
-        // the worlds' starts, then OTHER CAVES and MAKE A CAVE
-        let rows = cave::STARTS.len() + 2;
+        // the worlds' starts, then OTHER CAVES, MAKE A CAVE and DIGGERS
+        let rows = cave::STARTS.len() + MENU_MORE.len();
         match dir {
             Some(Dir::Up) => self.menu_start = (self.menu_start + rows - 1) % rows,
             Some(Dir::Down) => self.menu_start = (self.menu_start + 1) % rows,
@@ -597,11 +637,18 @@ impl Session {
             self.sounds.push(Sfx::MenuGo);
             return self.open_editor(editor::blank());
         }
+        if go && self.menu_start == cave::STARTS.len() + 2 {
+            self.sounds.push(Sfx::MenuGo);
+            self.menu_coop = !self.menu_coop;
+            info!("diggers: {}", if self.menu_coop { 2 } else { 1 });
+            return;
+        }
         if go {
-            let (gfx, zoom, start, level) = (self.gfx, self.zoom, self.menu_start, self.menu_level);
-            info!("new game at {} level {}", cave::label(cave::STARTS[start]), level);
+            let (gfx, zoom, start, level, coop) = (self.gfx, self.zoom, self.menu_start, self.menu_level, self.menu_coop);
+            info!("new game at {} level {} with {} digger(s)", cave::label(cave::STARTS[start]), level, if coop { 2 } else { 1 });
             *self = Session::new(cave::STARTS[start], level, seed());
             (self.gfx, self.zoom, self.menu_start, self.menu_level) = (gfx, zoom, start, level);
+            self.set_coop(coop);
             self.sounds.push(Sfx::MenuGo);
         }
     }
@@ -615,9 +662,9 @@ impl Session {
         let dim = Style::new().fg(DIM);
         let mid = |s: &str| area.x + area.width.saturating_sub(s.chars().count() as u16) / 2;
         let bottom = area.y + area.height;
-        // the menu needs 11 rows; the logo and the little cave take what is left
+        // the menu's rows; the logo and the little cave take what is left
         let n = cave::STARTS.len() as u16;
-        let menu_rows = 9 + n;
+        let menu_rows = 8 + n + MENU_MORE.len() as u16;
         // and the tag line under the logo takes two
         let spare = area.height.saturating_sub(menu_rows + 3);
         let scale = (1..=4).rev().find(|&k| font::width("MORAEN", k) + 4 <= area.width as i32 && (font::H * k + k + 1) / 2 + 2 <= spare as i32).unwrap_or(0);
@@ -673,16 +720,20 @@ impl Session {
             let s = format!("{} {:<8} {:<14}{}", if sel { ">" } else { " " }, cave::label(i), c.name.to_uppercase(), if sel { "<" } else { " " });
             line(buf, y + 1 + k as u16, &s, if sel { amber } else { green });
         }
-        for (k, label) in ["OTHER CAVES", "MAKE A CAVE"].iter().enumerate() {
+        for (k, label) in MENU_MORE.iter().enumerate() {
             let sel = self.menu_start == cave::STARTS.len() + k;
+            let label = match (k, self.menu_coop) {
+                (2, false) => "DIGGERS  ONE",
+                (2, true) => "DIGGERS  TWO (CO-OP)",
+                _ => label,
+            };
             line(buf, y + n + 1 + k as u16, &format!("{} {:<22} {}", if sel { ">" } else { " " }, label, if sel { "<" } else { " " }), if sel { amber } else { green });
         }
-        line(buf, y + n + 4, &format!("LEVEL  < {} >", self.menu_level), amber);
-        if self.best > 0 {
-            line(buf, y + n + 5, &format!("BEST {:06}", self.best), green);
-        }
-        line(buf, y + n + 7, "up/down where   left/right level   Space or Enter to dig", dim);
-        line(buf, y + n + 8, "G graphics   M sound   N music   Esc quit", dim);
+        let more = MENU_MORE.len() as u16;
+        let best = if self.best > 0 { format!("     BEST {:06}", self.best) } else { String::new() };
+        line(buf, y + n + more + 2, &format!("LEVEL  < {} >{best}", self.menu_level), amber);
+        line(buf, y + n + more + 4, "up/down where   left/right level   Space or Enter to dig", dim);
+        line(buf, y + n + more + 5, "G graphics   M sound   N music   Esc quit", dim);
     }
 
     fn draw_card(&self, area: Rect, buf: &mut Buffer) {
@@ -695,7 +746,7 @@ impl Session {
             (self.set.is_none().then(|| format!("{}   {}", cave::world_of(self.index).to_uppercase(), self.label(self.index))).unwrap_or_else(|| self.label(self.index)), dim),
             (self.cave.name.to_uppercase(), amber),
             (self.cave.about.clone(), green),
-            (format!("level {}   {} diamonds   {} seconds   {} men", self.level, self.world.quota, self.world.time_left, self.lives), dim),
+            (format!("level {}   {} diamonds   {} seconds   {} men{}", self.level, self.world.quota, self.world.time_left, self.lives, if self.coop { "   two diggers" } else { "" }), dim),
             (self.toast.as_ref().map_or(String::new(), |t| t.0.clone()), amber),
         ];
         for (k, (s, st)) in rows.iter().enumerate() {
@@ -821,7 +872,12 @@ impl Session {
             (_, Phase::Dead) if w.can_retry() => Some(("press any key".into(), amber)),
             _ => self.toast.as_ref().map(|(t, _)| (t.clone(), amber)),
         };
-        let line = msg.unwrap_or_else(|| ("arrows dig  Shift+dir snap  G graphics  +/- zoom  M sound  N music  P pause  Esc".into(), dim));
+        let hint = if self.coop {
+            "WASD and arrows dig  Shift snaps  G graphics  +/- zoom  M sound  N music  P pause  Esc"
+        } else {
+            "arrows dig  Shift+dir snap  G graphics  +/- zoom  M sound  N music  P pause  Esc"
+        };
+        let line = msg.unwrap_or_else(|| (hint.into(), dim));
         let lx = x0 + cave_area.width.saturating_sub(line.0.chars().count() as u16) / 2;
         if msg_y < area.y + area.height {
             buf.set_string(lx.max(area.x), msg_y, &line.0, line.1);
@@ -852,6 +908,9 @@ impl Session {
                 l.push((format!("EXTRA GEMS        {:>2}", extra), Color::Rgb(90, 230, 255)));
             }
             l.push((format!("TIME LEFT        {:>3}", w.time_left), if self.state == State::Bonus { AMBER } else { DIM }));
+            if w.lost() > 0 {
+                l.push((format!("DIGGERS LOST      {:>2}", w.lost()), AMBER));
+            }
             l.push((format!("SCORE         {:06}", self.score), GREEN));
             if self.state != State::Bonus {
                 let next = (self.index + 1) % self.count();
@@ -1039,7 +1098,7 @@ impl Session {
     /// cave smaller than the view sits still.
     fn pixel_camera(&mut self, px: i32, (cw, ch): (i32, i32), (vw, vh): (i32, i32)) -> (i32, i32) {
         let (mut tx, mut ty) = self.pcam;
-        if let Some(p) = self.world.player {
+        if let Some(p) = self.world.focus() {
             let (hx, hy) = ((p % self.world.w) as i32 * px + px / 2, (p / self.world.w) as i32 * px + px / 2);
             let axis = |cam: &mut f32, pos: i32, view: i32| {
                 let margin = view / 4;
@@ -1065,7 +1124,7 @@ impl Session {
         ty = ty.clamp(0.0, (ch - vh).max(0) as f32);
         if self.snap_cam {
             self.pcam = (tx, ty);
-            self.snap_cam = self.world.player.is_none() && self.world.phase == Phase::Hatching;
+            self.snap_cam = self.world.player().is_none() && self.world.phase == Phase::Hatching;
         } else {
             self.pcam.0 += (tx - self.pcam.0) * 0.2;
             self.pcam.1 += (ty - self.pcam.1) * 0.2;
@@ -1098,12 +1157,11 @@ impl Session {
     fn snapshot_log(&self) {
         let w = &self.world;
         debug!(
-            "state {:?} phase {:?} tick {} player {:?} facing {:?} diamonds {}/{} time {} score {} lives {} magic {:?} amoeba_fast {} keys {:?} gravity {:?} flow_reversed {} scrolled {} paused {}",
+            "state {:?} phase {:?} tick {} heroes {:?} diamonds {}/{} time {} score {} lives {} magic {:?} amoeba_fast {} keys {:?} gravity {:?} flow_reversed {} scrolled {} paused {}",
             self.state,
             w.phase,
             w.ticks,
-            w.player.map(|p| (p % w.w, p / w.w)),
-            w.facing,
+            w.heroes.iter().map(|h| (h.pos.map(|p| (p % w.w, p / w.w)), h.facing, h.out, h.lost)).collect::<Vec<_>>(),
             w.diamonds,
             w.quota,
             w.time_left,
@@ -1407,5 +1465,70 @@ mod tests {
         s.lives = 1;
         s.retry();
         assert_eq!(s.state, State::GameOver);
+    }
+
+    /// A small cave for two: the inbox, dirt, the exit below.
+    fn coop_session() -> Session {
+        let c = cave::parse("name: pair\nvalue: 10 20\nquota: 0 0 0 0 0\ntime: 99 99 99 99 99\nseed: 1 2 3 4 5\ngrid:\nWWWWWWW\nW  P::W\nW  :::W\nW  :::W\nWWWXWWW\n").unwrap();
+        let set = import::Set { name: "t".into(), author: String::new(), source: Default::default(), caves: vec![c], skipped: Vec::new() };
+        let mut s = Session::new_in(Some(Rc::new(set)), 0, 1, 1);
+        s.set_coop(true);
+        s.state = State::Playing;
+        for _ in 0..200 {
+            if s.world.heroes.iter().all(|h| h.born) {
+                break;
+            }
+            s.tick_all([Cmd::default(); 2]);
+        }
+        s
+    }
+
+    #[test]
+    fn a_digger_lost_on_the_way_costs_a_man() {
+        let mut s = coop_session();
+        assert_eq!(s.world.heroes.len(), 2);
+        let men = s.lives;
+        // the second digger meets a firefly; the first walks out
+        let i = s.world.heroes[1].pos.unwrap();
+        s.world.cells[i + s.world.w] = engine::El::Firefly(Dir::Left);
+        let go = |d| Cmd { dir: Some(d), snap: false };
+        s.tick_all([go(Dir::Left), Cmd::default()]);
+        s.tick_all([go(Dir::Left), Cmd::default()]);
+        for _ in 0..6 {
+            s.tick_all([Cmd::default(); 2]);
+        }
+        assert!(s.toast.as_ref().is_some_and(|t| t.0.contains("LOST")), "{:?}", s.toast);
+        for d in [Dir::Down, Dir::Down, Dir::Right, Dir::Right, Dir::Down] {
+            s.tick_all([go(d), Cmd::default()]);
+        }
+        assert_eq!(s.state, State::Bonus, "{:?}", s.world.heroes);
+        assert_eq!(s.lives, men - 1);
+        let text = screen(&mut s, 100, 30);
+        assert!(text.contains("DIGGERS LOST"), "{text}");
+    }
+
+    #[test]
+    fn a_new_start_keeps_both_diggers() {
+        let mut s = coop_session();
+        s.lives = 3;
+        s.world.phase = Phase::TimeUp;
+        s.retry();
+        assert_eq!(s.world.heroes.len(), 2, "a retry is for two again");
+        assert_eq!(s.lives, 2, "the team loses one man for a failed cave");
+    }
+
+    #[test]
+    fn the_menu_switches_to_two_diggers() {
+        let mut s = Session::menu(1);
+        s.menu_start = cave::STARTS.len() + 2;
+        let mut input = Input::new(false);
+        input.on_key(event::KeyEvent::new(event::KeyCode::Enter, event::KeyModifiers::NONE), Instant::now());
+        s.frame(Duration::from_millis(16), &mut input);
+        assert!(s.menu_coop);
+        assert!(screen(&mut s, 80, 24).contains("DIGGERS  TWO"));
+        s.menu_start = 0;
+        input.on_key(event::KeyEvent::new(event::KeyCode::Char(' '), event::KeyModifiers::NONE), Instant::now() + Duration::from_millis(400));
+        s.frame(Duration::from_millis(16), &mut input);
+        assert!(s.coop && s.world.heroes.len() == 2, "a new game for two");
     }
 }

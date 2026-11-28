@@ -138,7 +138,8 @@ pub enum El {
     Inbox,
     /// The three stages between the inbox and the player, one per tick.
     Hatching(u8),
-    Player,
+    /// A hero: 0 is the first digger, 1 the second in a game for two.
+    Player(u8),
     Outbox,
     OutboxOpen,
     /// Solid for four ticks, then space (or a diamond, or a boulder: `rubble`).
@@ -181,7 +182,7 @@ impl El {
 
 /// One tick's input for the player: a direction (diagonals already resolved,
 /// horizontal wins) and whether the snap button is held.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
 pub struct Cmd {
     pub dir: Option<Dir>,
     pub snap: bool,
@@ -245,9 +246,34 @@ pub enum Event {
     Scrolled,
     Typed,
     CarriageReturn,
+    /// In a game for two: one hero went out through the exit, or was lost, and
+    /// the other is still in the cave.
+    HeroOut,
+    HeroLost,
     Died,
     Won,
     TimeUp,
+}
+
+/// FNV-1a, for `World::digest`: the same on every machine and Rust version,
+/// which the standard hasher does not promise. Sizes are hashed as 64 bits.
+struct Fnv(u64);
+
+impl std::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write(&(n as u64).to_le_bytes());
+    }
+    fn write_isize(&mut self, n: isize) {
+        self.write(&(n as i64).to_le_bytes());
+    }
 }
 
 /// Gameplay randomness (pushes, amoeba). BD1 used an unseeded CIA timer; we seed a
@@ -340,17 +366,16 @@ pub struct World {
     pub amoeba_threshold: u32,
     amoeba_count_last: u32,
     amoeba_could_grow_last: bool,
-    /// Where the player is, if in the grid.
-    pub player: Option<usize>,
-    pub facing: Dir,
-    /// The player walked this tick (for the walking animation).
-    pub moved: bool,
-    /// Ticks the player has stood without a command (for the idle animation).
-    pub idle: u32,
+    /// The diggers: one, or two in a game for two (co-op). Hero `k` is
+    /// `El::Player(k)` in the grid.
+    pub heroes: Vec<Hero>,
+    /// Where the inbox was when it hatched, for a second hero who could not be
+    /// placed beside it yet.
+    inbox: Option<usize>,
     /// The chance in 256 that mire lets a stone or gem through, each tick.
     pub mire: u16,
     born: bool,
-    /// Ticks since the player was last seen in the grid.
+    /// Ticks since a hero was last seen in the grid.
     pub unseen: u32,
     /// Frames of the white flash when the exit opens.
     pub flash: u32,
@@ -372,9 +397,38 @@ pub struct World {
     pub scrolled: u32,
     /// What new lines are made of: dirt, then these (element, chance in 256).
     scroll_fill: Vec<(El, u8)>,
+    pub events: Vec<Event>,
+}
+
+/// One digger's own state. The gems, the quota, the keys and the clock are the
+/// cave's, shared by both in a game for two.
+#[derive(Clone, Debug, Hash)]
+pub struct Hero {
+    /// Where the hero is, if in the grid.
+    pub pos: Option<usize>,
+    pub facing: Dir,
+    /// The hero walked this tick (for the walking animation).
+    pub moved: bool,
+    /// Ticks the hero has stood without a command (for the idle animation).
+    pub idle: u32,
     /// Last tick's direction, so a lever pulls once per press, not every tick.
     last_dir: Option<Dir>,
-    pub events: Vec<Event>,
+    pub born: bool,
+    /// Through the open exit, waiting for the other hero.
+    pub out: bool,
+    /// Lost in this cave (crushed, blown up, scrolled off).
+    pub lost: bool,
+}
+
+impl Hero {
+    fn new() -> Hero {
+        Hero { pos: None, facing: Dir::Right, moved: false, idle: 0, last_dir: None, born: false, out: false, lost: false }
+    }
+
+    /// Still in the cave, or still to arrive.
+    pub fn in_play(&self) -> bool {
+        !self.out && !self.lost
+    }
 }
 
 impl World {
@@ -443,10 +497,8 @@ impl World {
             amoeba_threshold: ((n as u32) * 227 + 500) / 1000,
             amoeba_count_last: 0,
             amoeba_could_grow_last: true,
-            player: None,
-            facing: Dir::Right,
-            moved: false,
-            idle: 0,
+            heroes: vec![Hero::new()],
+            inbox: None,
             mire: cave.mire,
             born: false,
             unseen: 0,
@@ -460,7 +512,6 @@ impl World {
             scroll_left: cave.scroll,
             scrolled: 0,
             scroll_fill: cave.fill.iter().map(|&(t, n)| (t.element(), n)).collect(),
-            last_dir: None,
             events: Vec::new(),
         }
     }
@@ -486,6 +537,46 @@ impl World {
         self.diamonds >= self.quota
     }
 
+    /// Play with `n` diggers (1 or 2). Call before the first tick: the second
+    /// hero hatches beside the first.
+    pub fn set_heroes(&mut self, n: usize) {
+        self.heroes.resize_with(n.clamp(1, 2), Hero::new);
+    }
+
+    /// Where the first hero still in the grid is.
+    pub fn player(&self) -> Option<usize> {
+        self.heroes.iter().find_map(|h| h.pos)
+    }
+
+    /// The cell the view should keep in sight: the one hero in the grid, or the
+    /// middle between two.
+    pub fn focus(&self) -> Option<usize> {
+        let at: Vec<usize> = self.heroes.iter().filter_map(|h| h.pos).collect();
+        let (first, last) = (*at.first()?, *at.last()?);
+        let (x, y) = ((first % self.w + last % self.w) / 2, (first / self.w + last / self.w) / 2);
+        Some(y * self.w + x)
+    }
+
+    /// Heroes lost in this cave.
+    pub fn lost(&self) -> u32 {
+        self.heroes.iter().filter(|h| h.lost).count() as u32
+    }
+
+    /// A fingerprint of everything that decides what happens next: two copies of
+    /// a cave fed the same commands must agree on it tick for tick, on any
+    /// machine (the race keeps a copy of the rival's cave this way).
+    pub fn digest(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        self.cells.hash(&mut h);
+        self.heroes.hash(&mut h);
+        self.rng.0.hash(&mut h);
+        (self.ticks, self.sub_ms, self.time_left, self.diamonds, self.score, self.keys).hash(&mut h);
+        (self.magic as u8, self.magic_left, self.amoeba_fast, self.amoeba_secs, self.amoeba_count_last, self.amoeba_could_grow_last).hash(&mut h);
+        (self.gravity, self.flow_reversed, self.scroll_left, self.scrolled, self.phase as u8, self.unseen).hash(&mut h);
+        h.finish()
+    }
+
     /// The cell one step from `i`, if it is inside the cave. Off-grid reads as steel.
     fn step(&self, i: usize, d: Dir) -> Option<usize> {
         let (dx, dy) = d.dxy();
@@ -504,8 +595,13 @@ impl World {
         self.scanned[i] = true;
     }
 
-    /// Run one tick with this input for the player.
+    /// Run one tick with this input for the (first) hero.
     pub fn tick(&mut self, cmd: Cmd) {
+        self.tick_all(&[cmd]);
+    }
+
+    /// Run one tick with each hero's input (a hero without one stands still).
+    pub fn tick_all(&mut self, cmds: &[Cmd]) {
         self.events.clear();
         if matches!(self.phase, Phase::Won | Phase::TimeUp) {
             return;
@@ -515,7 +611,9 @@ impl World {
             *t -= 1;
             *t > 0
         });
-        self.moved = false;
+        for h in &mut self.heroes {
+            h.moved = false;
+        }
         // the amoeba's fate is decided from last tick's count
         let amoeba_to = if self.amoeba_count_last >= self.amoeba_threshold {
             Some(El::Boulder)
@@ -530,16 +628,17 @@ impl World {
             None => {}
         }
         let mut amoeba = Amoeba { to: amoeba_to, count: 0, could_grow: false };
-        let mut seen = false;
+        let mut seen = [false; 2];
 
         for i in 0..self.cells.len() {
             if self.scanned[i] {
                 continue;
             }
             match self.cells[i] {
-                El::Player => {
-                    seen = true;
-                    self.player(i, cmd);
+                El::Player(k) => {
+                    let k = k as usize % 2;
+                    seen[k] = true;
+                    self.hero_step(i, k, cmds.get(k).copied().unwrap_or_default());
                 }
                 El::Boulder => self.object(i, Obj::Boulder, false),
                 El::BoulderFalling => self.object(i, Obj::Boulder, true),
@@ -584,11 +683,27 @@ impl World {
                 El::Inbox if self.phase != Phase::Hatching => self.cells[i] = El::Hatching(1),
                 El::Hatching(n) => {
                     if n >= 3 {
-                        self.cells[i] = El::Player;
-                        self.player = Some(i);
+                        self.cells[i] = El::Player(0);
+                        self.heroes[0].pos = Some(i);
+                        self.heroes[0].born = true;
                         self.born = true;
-                        seen = true;
+                        self.inbox = Some(i);
+                        seen[0] = true;
                         self.events.push(Event::Born);
+                        // the second digger steps out beside the first, or into
+                        // the inbox once the first has left it
+                        if self.heroes.len() > 1 {
+                            let beside = [Dir::Right, Dir::Left, Dir::Down, Dir::Up]
+                                .into_iter()
+                                .filter_map(|d| self.step(i, d))
+                                .find(|&t| matches!(self.cells[t], El::Space | El::Dirt));
+                            if let Some(t) = beside {
+                                self.put(t, El::Player(1));
+                                self.heroes[1].pos = Some(t);
+                                self.heroes[1].born = true;
+                                seen[1] = true;
+                            }
+                        }
                     } else {
                         self.cells[i] = El::Hatching(n + 1);
                     }
@@ -600,7 +715,21 @@ impl World {
         self.scanned.fill(false);
         self.amoeba_count_last = amoeba.count;
         self.amoeba_could_grow_last = amoeba.could_grow;
-        self.last_dir = cmd.dir;
+        for (k, h) in self.heroes.iter_mut().enumerate() {
+            h.last_dir = cmds.get(k).and_then(|c| c.dir);
+        }
+        // a second digger with no room beside the inbox comes out of it later
+        if let (Some(at), Some(h)) = (self.inbox, self.heroes.get_mut(1))
+            && !h.born
+            && !h.lost
+            && self.cells[at] == El::Space
+        {
+            self.cells[at] = El::Player(1);
+            h.pos = Some(at);
+            h.born = true;
+            seen[1] = true;
+            self.events.push(Event::Born);
+        }
         if self.scroll > 0 && self.phase == Phase::Playing {
             self.scroll_left = self.scroll_left.saturating_sub(1);
             if self.scroll_left == 0 {
@@ -609,17 +738,22 @@ impl World {
             }
         }
 
-        if seen {
+        if seen.iter().any(|&s| s) {
             self.unseen = 0;
         } else {
             self.unseen += 1;
-            if self.born {
-                self.player = None;
-                if self.phase == Phase::Playing {
-                    self.phase = Phase::Dead;
-                    self.events.push(Event::Died);
-                }
+        }
+        // a hero born and not out, missing from the grid, is lost
+        let mut lost_now = false;
+        for (k, h) in self.heroes.iter_mut().enumerate() {
+            if h.born && h.in_play() && !seen[k] {
+                h.pos = None;
+                h.lost = true;
+                lost_now = true;
             }
+        }
+        if lost_now && self.phase == Phase::Playing {
+            self.settle();
         }
 
         self.sub_ms += self.tick_ms;
@@ -642,7 +776,14 @@ impl World {
             }
             Phase::Playing => {
                 self.time_left = self.time_left.saturating_sub(1);
-                if self.time_left == 0 {
+                if self.time_left == 0 && self.heroes.iter().any(|h| h.out) {
+                    // one digger got out: the one left behind is lost to the thaw
+                    for h in self.heroes.iter_mut().filter(|h| h.in_play()) {
+                        h.lost = true;
+                    }
+                    self.phase = Phase::Won;
+                    self.events.push(Event::Won);
+                } else if self.time_left == 0 {
                     self.phase = Phase::TimeUp;
                     self.events.push(Event::TimeUp);
                 } else if self.time_left <= 10 {
@@ -668,12 +809,30 @@ impl World {
         }
     }
 
-    fn player(&mut self, i: usize, cmd: Cmd) {
-        self.player = Some(i);
-        self.idle = if cmd.dir.is_some() { 0 } else { self.idle.saturating_add(1) };
+    /// A hero just went out or was lost: the cave goes on while the other one
+    /// is still in it; otherwise it is won if anyone got out, else lost.
+    fn settle(&mut self) {
+        if self.heroes.iter().any(Hero::in_play) {
+            self.events.push(Event::HeroLost);
+            return;
+        }
+        if self.heroes.iter().any(|h| h.out) {
+            self.phase = Phase::Won;
+            self.events.push(Event::Won);
+        } else {
+            self.phase = Phase::Dead;
+            self.events.push(Event::Died);
+        }
+    }
+
+    fn hero_step(&mut self, i: usize, k: usize, cmd: Cmd) {
+        let h = &mut self.heroes[k];
+        h.pos = Some(i);
+        h.idle = if cmd.dir.is_some() { 0 } else { h.idle.saturating_add(1) };
+        let last_dir = h.last_dir;
         let Some(d) = cmd.dir else { return };
         if d.horizontal() {
-            self.facing = d;
+            h.facing = d;
         }
         let Some(t) = self.step(i, d) else { return };
         let snap = cmd.snap;
@@ -681,39 +840,48 @@ impl World {
             El::Space => {
                 // snapping at empty space does nothing
                 if !snap {
-                    self.walk(i, t);
+                    self.walk(i, t, k);
                 }
             }
             El::Dirt => {
                 self.events.push(Event::Dig);
-                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t, k) }
             }
             // only a resting diamond can be picked up
             El::Diamond => {
                 self.collect();
-                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t, k) }
             }
             El::OutboxOpen if !snap => {
-                self.walk(i, t);
-                self.phase = Phase::Won;
-                self.events.push(Event::Won);
+                if self.heroes.iter().enumerate().any(|(j, h)| j != k && h.in_play()) {
+                    // out, and the exit stays open for the other digger
+                    self.cells[i] = El::Space;
+                    let h = &mut self.heroes[k];
+                    (h.pos, h.out) = (None, true);
+                    self.events.push(Event::HeroOut);
+                } else {
+                    self.walk(i, t, k);
+                    self.heroes[k].out = true;
+                    self.phase = Phase::Won;
+                    self.events.push(Event::Won);
+                }
             }
             El::Glitch(false) => {
                 self.events.push(Event::Dig);
-                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t, k) }
             }
-            El::Key(k) => {
-                self.keys[k as usize % 3] = self.keys[k as usize % 3].saturating_add(1);
+            El::Key(rune) => {
+                self.keys[rune as usize % 3] = self.keys[rune as usize % 3].saturating_add(1);
                 self.events.push(Event::Key);
-                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t, k) }
             }
-            El::Door(k) if self.keys[k as usize % 3] > 0 => {
-                self.keys[k as usize % 3] -= 1;
+            El::Door(rune) if self.keys[rune as usize % 3] > 0 => {
+                self.keys[rune as usize % 3] -= 1;
                 self.events.push(Event::DoorOpened);
-                if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+                if snap { self.cells[t] = El::Space } else { self.walk(i, t, k) }
             }
             // a lever pulls once a press, not every tick the key is held
-            El::FlowLever if self.last_dir != Some(d) => {
+            El::FlowLever if last_dir != Some(d) => {
                 self.flow_reversed = !self.flow_reversed;
                 self.events.push(Event::FlowTurned);
             }
@@ -729,7 +897,7 @@ impl World {
                     let b = beyond.expect("space is in the grid");
                     self.put(b, stone);
                     self.events.push(Event::Push);
-                    if snap { self.cells[t] = El::Space } else { self.walk(i, t) }
+                    if snap { self.cells[t] = El::Space } else { self.walk(i, t, k) }
                 }
             }
             _ => {}
@@ -783,15 +951,15 @@ impl World {
         let d = if self.flow_reversed { d.back() } else { d };
         let Some(on) = self.step(i, g.back()) else { return };
         // anything that moved this tick (a stone landing, the hero stepping on) waits
-        if self.scanned[on] || !matches!(self.cells[on], El::Boulder | El::Diamond | El::TrollAsleep | El::Player) {
+        if self.scanned[on] || !matches!(self.cells[on], El::Boulder | El::Diamond | El::TrollAsleep | El::Player(_)) {
             return;
         }
         let Some(t) = self.step(on, d).filter(|&t| self.cells[t] == El::Space) else { return };
         let el = self.cells[on];
         self.cells[on] = El::Space;
         self.put(t, el);
-        if el == El::Player {
-            self.player = Some(t);
+        if let El::Player(k) = el {
+            self.heroes[k as usize % 2].pos = Some(t);
         }
     }
 
@@ -832,7 +1000,7 @@ impl World {
         if h < 4 {
             return;
         }
-        let lost = (1..w - 1).find(|&x| self.cells[w + x] == El::Player);
+        let lost: Vec<usize> = (1..w - 1).filter(|&x| matches!(self.cells[w + x], El::Player(_))).collect();
         for y in 1..h - 2 {
             for x in 1..w - 1 {
                 self.cells[y * w + x] = self.cells[(y + 1) * w + x];
@@ -849,24 +1017,26 @@ impl World {
             }
             self.cells[y * w + x] = el;
         }
-        self.player = self.player.and_then(|p| (p >= 2 * w).then(|| p - w));
+        for h in &mut self.heroes {
+            h.pos = h.pos.and_then(|p| (p >= 2 * w).then(|| p - w));
+        }
         self.shouts.retain_mut(|(c, _)| {
             *c = c.wrapping_sub(w);
             *c >= w
         });
-        if let Some(x) = lost {
-            self.player = None;
+        for x in lost {
             self.explode(w + x, false, self.cells.len());
         }
         self.scrolled += 1;
         self.events.push(Event::Scrolled);
     }
 
-    fn walk(&mut self, from: usize, to: usize) {
+    fn walk(&mut self, from: usize, to: usize, k: usize) {
         self.cells[from] = El::Space;
-        self.put(to, El::Player);
-        self.player = Some(to);
-        self.moved = true;
+        self.put(to, El::Player(k as u8));
+        let h = &mut self.heroes[k];
+        h.pos = Some(to);
+        h.moved = true;
     }
 
     fn collect(&mut self) {
@@ -922,7 +1092,7 @@ impl World {
         let b = below.expect("a crushable thing is in the grid");
         match under {
             // only the player not yet moved this tick (BD1 tests the unscanned code)
-            El::Player if !self.scanned[b] => self.explode(b, false, i),
+            El::Player(_) if !self.scanned[b] => self.explode(b, false, i),
             El::Firefly(_) => self.explode(b, false, i),
             El::Butterfly(_) => self.explode(b, true, i),
             _ => self.cells[i] = obj.resting(),
@@ -971,7 +1141,7 @@ impl World {
         for n in Dir::ALL {
             let Some(c) = self.step(i, n) else { continue };
             match self.cells[c] {
-                El::Player => return self.explode(i, butterfly, i),
+                El::Player(_) => return self.explode(i, butterfly, i),
                 El::Amoeba if !self.scanned[c] => return self.explode(i, butterfly, i),
                 _ => {}
             }
@@ -1000,9 +1170,9 @@ impl World {
         self.time_left <= self.troll_wake_secs || self.player_within(i, TROLL_SENSE)
     }
 
-    /// Whether the player is within `n` steps (across and down) of cell `i`.
+    /// Whether a hero is within `n` steps (across and down) of cell `i`.
     pub fn player_within(&self, i: usize, n: usize) -> bool {
-        self.player.is_some_and(|p| {
+        self.heroes.iter().filter_map(|h| h.pos).any(|p| {
             let (px, py, x, y) = (p % self.w, p / self.w, i % self.w, i / self.w);
             px.abs_diff(x) + py.abs_diff(y) <= n
         })
@@ -1016,7 +1186,7 @@ impl World {
             return;
         }
         // its touch kills, and the blast leaves rubble
-        if Dir::ALL.iter().any(|&n| self.get(self.step(i, n)) == El::Player) {
+        if Dir::ALL.iter().any(|&n| matches!(self.get(self.step(i, n)), El::Player(_))) {
             return self.explode_into(i, Leaves::Rubble, i);
         }
         let cool = cool.saturating_sub(1);
@@ -1053,7 +1223,7 @@ impl World {
             let mut c = first;
             for _ in 0..TROLL_REACH {
                 match self.cells[c] {
-                    El::Player if c != first => return Some((d, first)),
+                    El::Player(_) if c != first => return Some((d, first)),
                     El::Space => {}
                     _ => break,
                 }
@@ -1077,7 +1247,7 @@ impl World {
                 self.cells[i] = El::Space;
                 self.put(t, El::Thrown(d));
             }
-            El::Player => {
+            El::Player(_) => {
                 self.cells[i] = El::Space;
                 self.explode(t, false, i);
             }
@@ -1239,8 +1409,9 @@ mod tests {
         };
         let mut w = World::new(&c, 1, seed);
         if let Some(inbox) = w.cells.iter().position(|&e| e == El::Inbox) {
-            w.cells[inbox] = El::Player;
-            w.player = Some(inbox);
+            w.cells[inbox] = El::Player(0);
+            w.heroes[0].pos = Some(inbox);
+            w.heroes[0].born = true;
             w.born = true;
         }
         w.phase = Phase::Playing;
@@ -1295,7 +1466,7 @@ mod tests {
         for _ in 0..6 {
             w.tick(NONE);
         }
-        assert_eq!(w.at(3, 3), El::Player, "it grows only into space");
+        assert_eq!(w.at(3, 3), El::Player(0), "it grows only into space");
         assert_eq!(w.cells.iter().filter(|&&e| e == El::Frost(Grow::All)).count(), 8);
         assert!(!El::Frost(Grow::All).rounded(), "nothing rolls off it");
     }
@@ -1331,7 +1502,7 @@ mod tests {
         let mut w = world("WWWWWWW\nWP14  W\nWWWWWWW");
         w.tick(go(Dir::Right));
         w.tick(go(Dir::Right));
-        assert_eq!(w.at(3, 1), El::Player);
+        assert_eq!(w.at(3, 1), El::Player(0));
         assert!(w.events.contains(&Event::DoorOpened));
         assert_eq!(w.keys[0], 0, "the door used the key up");
         // and without the key it stays shut
@@ -1349,8 +1520,8 @@ mod tests {
         assert_eq!(w.at(4, 1), El::Boulder);
         let mut w = world("WWWWWW\nW P  W\nW<<<<W\nWWWWWW");
         w.tick(NONE);
-        assert_eq!(w.at(1, 1), El::Player, "the hero rides it too");
-        assert_eq!(w.player, Some(w.w + 1));
+        assert_eq!(w.at(1, 1), El::Player(0), "the hero rides it too");
+        assert_eq!(w.player(), Some(w.w + 1));
     }
 
     #[test]
@@ -1421,7 +1592,7 @@ mod tests {
         for _ in 0..30 {
             w.tick(go(Dir::Right));
         }
-        assert_eq!(find(&w, El::Player), Some((3, 1)));
+        assert_eq!(find(&w, El::Player(0)), Some((3, 1)));
         assert!(!w.cells.iter().any(|e| matches!(e, El::Glitch(_))));
     }
 
@@ -1458,14 +1629,14 @@ mod tests {
         // the gem was lost off the top, the hero moved up with his line, the stone too,
         // and the frame (the exit in it) stayed
         assert_eq!(find(&w, El::Diamond), None);
-        assert_eq!(find(&w, El::Player), Some((2, 1)));
-        assert_eq!(w.player, Some(w.w + 2));
+        assert_eq!(find(&w, El::Player(0)), Some((2, 1)));
+        assert_eq!(w.player(), Some(w.w + 2));
         assert_eq!(w.at(2, 4), El::Outbox);
         // the next line takes him off the top
         for _ in 0..3 {
             w.tick(NONE);
         }
-        assert_eq!(w.player, None);
+        assert_eq!(w.player(), None);
         for _ in 0..3 {
             w.tick(NONE);
         }
@@ -1567,7 +1738,7 @@ mod tests {
     fn the_player_digs_and_collects_only_resting_diamonds() {
         let mut w = world("WWWWWW\nWP.d W\nWWWWWW");
         w.tick(go(Dir::Right));
-        assert_eq!(find(&w, El::Player), Some((2, 1)));
+        assert_eq!(find(&w, El::Player(0)), Some((2, 1)));
         w.tick(go(Dir::Right));
         assert_eq!(w.diamonds, 1);
         assert_eq!(w.score, 10);
@@ -1582,11 +1753,11 @@ mod tests {
     fn snapping_takes_without_moving() {
         let mut w = world("WWWWWW\nWP.d W\nWWWWWW");
         w.tick(snap(Dir::Right));
-        assert_eq!(find(&w, El::Player), Some((1, 1)));
+        assert_eq!(find(&w, El::Player(0)), Some((1, 1)));
         assert_eq!(w.at(2, 1), El::Space);
         w.tick(go(Dir::Right));
         w.tick(snap(Dir::Right));
-        assert_eq!(find(&w, El::Player), Some((2, 1)));
+        assert_eq!(find(&w, El::Player(0)), Some((2, 1)));
         assert_eq!(w.diamonds, 1);
     }
 
@@ -1614,7 +1785,7 @@ mod tests {
             w.tick(go(Dir::Right));
             if w.at(3, 1) == El::Boulder {
                 ok += 1;
-                assert_eq!(find(&w, El::Player), Some((2, 1)));
+                assert_eq!(find(&w, El::Player(0)), Some((2, 1)));
             }
         }
         let rate = ok as f64 / tries as f64;
@@ -1644,7 +1815,7 @@ mod tests {
             let mut w = world_seeded("WWWWWW\nWPr  W\nWWWWWW", seed);
             w.tick(snap(Dir::Right));
             if w.at(3, 1) == El::Boulder {
-                assert_eq!(find(&w, El::Player), Some((1, 1)));
+                assert_eq!(find(&w, El::Player(0)), Some((1, 1)));
                 assert_eq!(w.at(2, 1), El::Space);
                 break;
             }
@@ -1789,7 +1960,7 @@ mod tests {
         let mut w = world("WWWWW\nW r W\nW  PW\nW...W\nWWWWW");
         w.tick(go(Dir::Left));
         assert_eq!(w.at(2, 2), El::BoulderFalling);
-        assert_eq!(find(&w, El::Player), Some((3, 2)));
+        assert_eq!(find(&w, El::Player(0)), Some((3, 2)));
         // left alone, this boulder rolls off the brick into the gap at (2,2) ...
         let race = "WWWWW\nW   W\nWP rW\nWW wW\nWWWWW";
         let mut w = world(race);
@@ -1798,7 +1969,7 @@ mod tests {
         // ... but the player, earlier in the scan, gets there first
         let mut w = world(race);
         w.tick(go(Dir::Right));
-        assert_eq!(find(&w, El::Player), Some((2, 2)));
+        assert_eq!(find(&w, El::Player(0)), Some((2, 2)));
         assert_eq!(w.at(3, 2), El::Boulder);
     }
 
@@ -1812,13 +1983,13 @@ mod tests {
             t += 1;
         }
         assert_eq!(t, (HATCH_SECS * SECOND_MS).div_ceil(TICK_MS[0]) as i32);
-        assert_eq!(w.player, None);
+        assert_eq!(w.player(), None);
         for n in 1..=3 {
             w.tick(NONE);
             assert_eq!(w.at(1, 1), El::Hatching(n));
         }
         w.tick(NONE);
-        assert_eq!(w.at(1, 1), El::Player);
+        assert_eq!(w.at(1, 1), El::Player(0));
         assert!(w.events.contains(&Event::Born));
     }
 
@@ -2173,4 +2344,149 @@ mod tests {
         assert_eq!(w.phase, Phase::Playing, "and the digger lives");
     }
 
+
+    // ---------------------------------------------------------------- two diggers
+
+    /// A cave for two, played from the start: the inbox hatches both.
+    fn coop(grid: &str, quota: u32, time: u32) -> World {
+        let text = format!("name: t\nvalue: 10 20\nquota: {q} {q} {q} {q} {q}\ntime: {t} {t} {t} {t} {t}\nseed: 1 2 3 4 5\ngrid:\n{grid}\n", q = quota, t = time);
+        let c = cave::parse(&text).unwrap();
+        let mut w = World::new(&c, 1, 3);
+        w.set_heroes(2);
+        for _ in 0..400 {
+            if w.heroes.iter().all(|h| h.born) {
+                break;
+            }
+            w.tick_all(&[NONE, NONE]);
+        }
+        w
+    }
+
+    #[test]
+    fn two_diggers_hatch_side_by_side_and_dig_on_their_own() {
+        let mut w = coop("WWWWWWWW\nW::P:::W\nW::::::W\nW:::::XW\nWWWWWWWW", 1, 99);
+        assert_eq!(find(&w, El::Player(0)), Some((3, 1)));
+        assert_eq!(find(&w, El::Player(1)), Some((4, 1)), "the second steps out to the right");
+        w.tick_all(&[go(Dir::Left), go(Dir::Down)]);
+        assert_eq!(find(&w, El::Player(0)), Some((2, 1)));
+        assert_eq!(find(&w, El::Player(1)), Some((4, 2)));
+        assert_eq!(w.heroes[1].pos, Some(2 * w.w + 4));
+        // the view keeps both in sight: the cell between them
+        assert_eq!(w.focus(), Some(w.w + 3));
+    }
+
+    #[test]
+    fn with_no_room_beside_the_inbox_the_second_comes_out_of_it() {
+        let mut w = coop("WWWWW\nWwPwW\nWwdwW\nWwXwW\nWWWWW", 1, 99);
+        assert!(w.heroes[1].born == false, "nowhere to stand yet");
+        w.tick_all(&[go(Dir::Down), NONE]);
+        w.tick_all(&[NONE, NONE]);
+        assert_eq!(find(&w, El::Player(1)), Some((2, 1)), "out of the inbox once the first has left it");
+        assert_eq!(w.phase, Phase::Playing);
+    }
+
+    #[test]
+    fn the_gems_are_shared_and_the_exit_waits_for_both() {
+        let mut w = coop("WWWWWWW\nWd:P:dW\nW:::::W\nWWWXWWW\nWWWWWWW", 2, 99);
+        // each takes a gem: the shared quota of two opens the exit
+        w.tick_all(&[go(Dir::Left), go(Dir::Right)]);
+        w.tick_all(&[go(Dir::Left), go(Dir::Right)]);
+        assert_eq!(w.diamonds, 2);
+        assert!(w.exit_open());
+        w.tick_all(&[NONE, NONE]);
+        // the first goes down to the exit and out; the cave goes on
+        for c in [go(Dir::Down), go(Dir::Right), go(Dir::Right)] {
+            w.tick_all(&[c, NONE]);
+        }
+        w.tick_all(&[go(Dir::Down), NONE]);
+        assert!(w.heroes[0].out, "{:?}", w.heroes[0]);
+        assert_eq!(w.phase, Phase::Playing, "the other is still in");
+        assert!(w.events.contains(&Event::HeroOut));
+        assert_eq!(w.at(3, 3), El::OutboxOpen, "the exit stays open for the second");
+        for c in [go(Dir::Down), go(Dir::Left), go(Dir::Left), go(Dir::Down)] {
+            w.tick_all(&[NONE, c]);
+        }
+        assert_eq!(w.phase, Phase::Won);
+        assert_eq!(w.lost(), 0);
+    }
+
+    #[test]
+    fn one_lost_the_other_digs_on_and_can_still_win() {
+        let mut w = coop("WWWWWWWW\nW  P:::W\nW  ::::W\nW  ::::W\nWWWXWWWW", 0, 99);
+        // the first walks off to the left, then a firefly turns up by the second
+        w.tick_all(&[go(Dir::Left), NONE]);
+        w.tick_all(&[go(Dir::Left), NONE]);
+        let i = w.heroes[1].pos.unwrap();
+        w.cells[i + w.w] = El::Firefly(Dir::Left);
+        w.tick_all(&[NONE, NONE]);
+        for _ in 0..8 {
+            w.tick_all(&[NONE, NONE]);
+        }
+        assert!(w.heroes[1].lost);
+        assert_eq!(w.phase, Phase::Playing, "the first digs on");
+        for c in [go(Dir::Down), go(Dir::Down), go(Dir::Right), go(Dir::Right), go(Dir::Down)] {
+            w.tick_all(&[c, NONE]);
+        }
+        assert_eq!(w.phase, Phase::Won, "{:?}", w.heroes);
+        assert_eq!(w.lost(), 1);
+    }
+
+    #[test]
+    fn both_lost_is_a_lost_cave() {
+        let mut w = coop("WWWWWWW\nW  P  W\nW     W\nW     W\nWWWXWWW", 5, 99);
+        let (a, b) = (w.heroes[0].pos.unwrap(), w.heroes[1].pos.unwrap());
+        w.cells[a + w.w] = El::Firefly(Dir::Left);
+        w.cells[b + w.w + 1] = El::Firefly(Dir::Left);
+        for _ in 0..10 {
+            w.tick_all(&[NONE, NONE]);
+        }
+        assert_eq!(w.phase, Phase::Dead);
+        assert_eq!(w.lost(), 2);
+    }
+
+    #[test]
+    fn the_clock_running_out_with_one_out_still_wins() {
+        let mut w = coop("WWWWWWW\nW  P  W\nWwww  W\nW   X W\nWWWWWWW", 0, 3);
+        w.tick_all(&[NONE, NONE]);
+        for c in [go(Dir::Down), go(Dir::Down)] {
+            w.tick_all(&[NONE, c]);
+        }
+        assert!(w.heroes[1].out, "{:?}", w.heroes);
+        while w.phase == Phase::Playing {
+            w.tick_all(&[NONE, NONE]);
+        }
+        assert_eq!(w.phase, Phase::Won);
+        assert_eq!(w.lost(), 1, "the one left behind");
+    }
+
+    #[test]
+    fn one_digger_plays_as_before() {
+        let mut w = world("WWWWW\nWP dW\nWWWWW");
+        w.tick_all(&[go(Dir::Right), go(Dir::Left)]);
+        assert_eq!(w.heroes.len(), 1);
+        assert_eq!(find(&w, El::Player(0)), Some((2, 1)));
+    }
+
+    /// Two copies of a busy cave fed the same commands stay the same, tick for
+    /// tick: what a race's copy of the rival's cave relies on.
+    #[test]
+    fn the_same_commands_make_the_same_cave() {
+        for i in [0, 12, 27, 38, 41] {
+            let c = cave::load(i);
+            let (mut a, mut b) = (World::new(&c, 3, 99), World::new(&c, 3, 99));
+            let mut r = Rng::new(5);
+            for _ in 0..1500 {
+                let d = [None, Some(Dir::Up), Some(Dir::Down), Some(Dir::Left), Some(Dir::Right)][(r.next() % 5) as usize];
+                let cmd = Cmd { dir: d, snap: r.next() % 9 == 0 };
+                a.tick(cmd);
+                b.tick(cmd);
+                assert_eq!(a.digest(), b.digest(), "cave {i} at tick {}", a.ticks);
+            }
+            let mut c2 = World::new(&c, 3, 99);
+            c2.tick(Cmd { dir: Some(Dir::Up), snap: false });
+            let mut c3 = World::new(&c, 3, 98);
+            c3.tick(Cmd { dir: Some(Dir::Up), snap: false });
+            assert_ne!(c2.digest(), c3.digest(), "another seed is another cave");
+        }
+    }
 }

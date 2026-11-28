@@ -78,7 +78,7 @@ fn step(w: &World, i: usize, d: Dir) -> Option<usize> {
 /// be walked or dug; `careful` keeps out from under stones and gems.
 fn paths(w: &World, careful: bool) -> Vec<Option<(usize, Dir)>> {
     let mut from = vec![None; w.cells.len()];
-    let Some(p) = w.player else { return from };
+    let Some(p) = w.player() else { return from };
     let mut seen = vec![false; w.cells.len()];
     seen[p] = true;
     let mut q = VecDeque::from([p]);
@@ -143,7 +143,7 @@ fn options(w: &World, round: u64) -> Vec<Opt> {
     }
     // levers and the lodestone, from each side the hero can reach
     let from = paths(w, false);
-    let reach = |i: usize| Some(i) == w.player || from[i].is_some();
+    let reach = |i: usize| Some(i) == w.player() || from[i].is_some();
     for (i, &e) in w.cells.iter().enumerate() {
         let ways: &[Dir] = match e {
             El::FlowLever => &Dir::ALL,
@@ -156,7 +156,7 @@ fn options(w: &World, round: u64) -> Vec<Opt> {
             }
             // stand on the far side from the push
             let Some(stand) = step(w, i, d.back()) else { continue };
-            if reach(stand) && (passable(w, stand) || Some(stand) == w.player) {
+            if reach(stand) && (passable(w, stand) || Some(stand) == w.player()) {
                 out.push(Opt::Pull(route(&from, stand), d));
                 if e == El::FlowLever {
                     break;
@@ -175,7 +175,7 @@ fn options(w: &World, round: u64) -> Vec<Opt> {
                 continue;
             }
             let (Some(stand), Some(beyond)) = (step(w, i, d.back()), step(w, i, d)) else { continue };
-            if w.cells[beyond] == El::Space && reach(stand) && (passable(w, stand) || Some(stand) == w.player) {
+            if w.cells[beyond] == El::Space && reach(stand) && (passable(w, stand) || Some(stand) == w.player()) {
                 out.push(Opt::Push(route(&from, stand), d));
             }
         }
@@ -201,7 +201,7 @@ fn walk_step(w: &mut World, input: &mut Vec<Cmd>, d: Dir) -> bool {
         if w.phase != Phase::Playing && w.phase != Phase::Won {
             return false;
         }
-        if w.moved || w.phase == Phase::Won {
+        if w.heroes[0].moved || w.phase == Phase::Won {
             return true;
         }
     }
@@ -319,7 +319,7 @@ fn options_count(w: &World) -> usize {
 fn key(w: &World) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    w.player.hash(&mut h);
+    w.player().hash(&mut h);
     progress(w).hash(&mut h);
     (w.gravity, w.flow_reversed).hash(&mut h);
     for (i, e) in w.cells.iter().enumerate() {
@@ -358,7 +358,7 @@ const ROUNDS: u64 = 8;
 fn search_round(start: &World, budget: u64, round: u64) -> (Option<Vec<Cmd>>, World) {
     let mut w = start.clone();
     let mut input = Vec::new();
-    while w.player.is_none() || w.phase == Phase::Hatching {
+    while w.player().is_none() || w.phase == Phase::Hatching {
         w.tick(NONE);
         input.push(NONE);
         if w.ticks > 400 {
@@ -421,7 +421,7 @@ pub fn picture(w: &World) -> String {
                 El::Firefly(_) => 'f',
                 El::Butterfly(_) => 'b',
                 El::Amoeba => 'a',
-                El::Player => 'P',
+                El::Player(_) => 'P',
                 El::Outbox => 'X',
                 El::OutboxOpen => 'O',
                 El::Frost(_) => 'x',

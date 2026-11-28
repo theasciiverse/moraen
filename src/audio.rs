@@ -243,6 +243,9 @@ pub fn sfx_for(e: Event, extra: bool) -> Option<Sfx> {
         Event::Scrolled => Sfx::Feed,
         Event::Typed => Sfx::Type,
         Event::CarriageReturn => return None,
+        // one digger out or lost while the other digs on: the same sounds
+        Event::HeroOut => Sfx::Out,
+        Event::HeroLost => Sfx::Died,
         Event::Died => Sfx::Died,
         Event::Won => Sfx::Out,
         Event::TimeUp => Sfx::TimeUp,
